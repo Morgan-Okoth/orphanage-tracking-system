@@ -65,6 +65,7 @@ JWT_EXPIRY = "3600"
 REFRESH_TOKEN_EXPIRY = "604800"
 INTASEND_CALLBACK_URL = "https://financial-transparency-api.morgan-ent.workers.dev/api/v1/payments/webhook"
 FRONTEND_URL = "https://orphanage-tracking-frontend.vercel.app"
+PAYMENT_PROVIDER = "paystack"
 
 # ─── Production environment ───────────────────────────────────────────────────
 [env.production]
@@ -79,6 +80,7 @@ JWT_EXPIRY = "3600"
 REFRESH_TOKEN_EXPIRY = "604800"
 INTASEND_CALLBACK_URL = "https://financial-transparency-api.morgan-ent.workers.dev/api/v1/payments/webhook"
 FRONTEND_URL = "https://orphanage-tracking-frontend.vercel.app"
+PAYMENT_PROVIDER = "paystack"
 
 [[env.production.d1_databases]]
 binding = "DB"
@@ -127,6 +129,8 @@ dead_letter_queue = "sms-notifications-prod-dlq"
 # JWT_SECRET
 # ENCRYPTION_KEY  - Must be a 64-char hex string (32 bytes for AES-256-GCM)
 #                   Generate: openssl rand -hex 32
+# PAYSTACK_SECRET_KEY   (active when PAYMENT_PROVIDER=paystack)
+# PAYSTACK_FALLBACK_EMAIL (optional; used when a donor gives no email)
 # INTASEND_SECRET_KEY
 # INTASEND_PUBLISHABLE_KEY
 # INTASEND_CALLBACK_URL

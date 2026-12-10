@@ -11,6 +11,7 @@ import publicHandlers from '../handlers/public';
 import reportHandlers from '../handlers/reports';
 import archivalHandlers from '../handlers/archival';
 import donationHandlers from '../handlers/donations';
+import { handlePaystackWebhook } from '../handlers/paystackWebhook';
 import { authMiddleware, requireRole, requirePermission } from './middleware/auth';
 import { UserRole } from '../types';
 
@@ -263,6 +264,8 @@ router.post(
   '/api/v1/payments/webhook',
   paymentHandlers.handleWebhook
 );
+
+router.post('/api/v1/payments/paystack/webhook', handlePaystackWebhook);
 
 router.get(
   '/api/v1/payments/:id',

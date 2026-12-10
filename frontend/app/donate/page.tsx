@@ -82,7 +82,7 @@ export default function DonatePage() {
         throw new Error(data.error?.message || 'Failed to initiate donation');
       }
 
-      // Redirect to IntaSend checkout URL
+      // Redirect to the payment provider's checkout URL
       const checkoutUrl = data.data?.checkoutUrl;
       if (checkoutUrl) {
         window.location.href = checkoutUrl;
@@ -221,7 +221,7 @@ export default function DonatePage() {
               ))}
               <Box sx={{ mt: 1, pt: 2, borderTop: 1, borderColor: 'divider' }}>
                 <Typography variant="body2" color="text.secondary">
-                  Secure payments powered by IntaSend. Pay with M-Pesa, Visa, or Mastercard.
+                  Secure payments. Pay with M-Pesa, Visa, or Mastercard.
                 </Typography>
               </Box>
             </Stack>

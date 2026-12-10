@@ -6,6 +6,7 @@ import { transactions, requests, users } from '../db/schema';
 import { RequestStatus, AuditAction } from '../types';
 import { NotificationService } from './notificationService';
 import { auditLog } from './auditService';
+import { PaystackProvider, resolveProviderName, type ProviderName } from './providers';
 
 interface IntaSendConfig {
   secretKey: string;
@@ -59,8 +60,11 @@ export class PaymentService {
   private config: IntaSendConfig;
   private readonly baseUrl = 'https://api.intasend.com/api/v1';
   private notificationService: NotificationService;
+  private provider: ProviderName;
+  private paystack?: PaystackProvider;
 
   constructor(database: D1Database, env: any) {
+    this.provider = resolveProviderName(env);
     this.db = drizzle(database);
     this.notificationService = new NotificationService();
     this.config = {
@@ -70,7 +74,12 @@ export class PaymentService {
       deviceId: env.INTASEND_DEVICE_ID,
     };
 
-    if (!this.config.secretKey) {
+    if (this.provider === 'paystack') {
+      if (!env.PAYSTACK_SECRET_KEY) {
+        throw new Error('PAYSTACK_NOT_CONFIGURED');
+      }
+      this.paystack = new PaystackProvider(env.PAYSTACK_SECRET_KEY, env.PAYSTACK_FALLBACK_EMAIL);
+    } else if (!this.config.secretKey) {
       throw new Error('INTASEND_NOT_CONFIGURED');
     }
   }
@@ -184,12 +193,26 @@ export class PaymentService {
     const transactionId = crypto.randomUUID();
 
     try {
-      const intaSendResponse = await this.initiateSendMoney(
-        phoneNumber,
-        request.amount,
-        requestId,
-        `${student.firstName} ${student.lastName}`.trim(),
-      );
+      const studentName = `${student.firstName} ${student.lastName}`.trim();
+      let intaSendResponse: IntaSendInitiateResponse;
+      if (this.paystack) {
+        // Paystack: our own uuid is the reference that transfer webhooks echo back.
+        const payout = await this.paystack.sendPayout({
+          reference: transactionId,
+          amount: request.amount,
+          phone: this.normalizeKenyanPhone(phoneNumber),
+          name: studentName,
+          narrative: `Request payout ${requestId.slice(0, 12)}`,
+        });
+        intaSendResponse = { tracking_id: payout.providerRef, status: payout.status };
+      } else {
+        intaSendResponse = await this.initiateSendMoney(
+          phoneNumber,
+          request.amount,
+          requestId,
+          studentName,
+        );
+      }
 
       const trackingId =
         intaSendResponse.tracking_id ||
@@ -209,7 +232,7 @@ export class PaymentService {
         status: 'pending',
         initiatedAt: new Date(),
         metadata: JSON.stringify({
-          provider: 'INTASEND',
+          provider: this.provider.toUpperCase(),
           initiatedBy: initiatedById,
           intaSendResponse,
         }),
@@ -270,6 +293,40 @@ export class PaymentService {
       throw new Error('INVALID_WEBHOOK_CHALLENGE');
     }
 
+    await this.applyCallback(callbackData, c);
+  }
+
+  /**
+   * Settle a payout from an already-authenticated provider event that has been
+   * reduced to its outcome (used by the Paystack transfer webhook).
+   */
+  async settlePayout(
+    reference: string,
+    outcome: { success: boolean; providerReference?: string; failureReason?: string; raw: unknown },
+    c: Context,
+  ): Promise<void> {
+    await this.applyCallback(
+      {
+        tracking_id: reference,
+        status: outcome.success ? 'Successful' : 'Failed',
+        status_code: outcome.success ? 'TS100' : 'TF101',
+        transactions: [
+          {
+            status: outcome.success ? 'Successful' : 'Failed',
+            provider_reference: outcome.providerReference,
+            status_description: outcome.failureReason,
+          },
+        ],
+        raw: outcome.raw,
+      },
+      c,
+    );
+  }
+
+  private async applyCallback(
+    callbackData: IntaSendWebhookPayload,
+    c: Context,
+  ): Promise<void> {
     const trackingId = callbackData.tracking_id;
     if (!trackingId) {
       throw new Error('MISSING_TRACKING_ID');

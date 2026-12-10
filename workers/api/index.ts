@@ -27,6 +27,9 @@ export interface Env {
   INTASEND_PUBLISHABLE_KEY?: string;
   INTASEND_WEBHOOK_CHALLENGE?: string;
   FRONTEND_URL?: string;
+  PAYMENT_PROVIDER?: string;
+  PAYSTACK_SECRET_KEY?: string;
+  PAYSTACK_FALLBACK_EMAIL?: string;
   INTASEND_DEVICE_ID?: string;
   RESEND_API_KEY: string;
   AT_API_KEY: string;

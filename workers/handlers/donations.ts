@@ -8,6 +8,7 @@ import { Context } from 'hono';
 import type { Env } from '../api/index';
 import type { ApiResponse } from '../types';
 import { isValidIntaSendChallenge } from '../utils/webhookAuth';
+import { getPaymentProvider, GatewayAuthError } from '../services/providers';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -26,17 +27,18 @@ interface IntaSendCheckoutResponse {
 /**
  * POST /donations/initiate
  * Body: { amount: number, donorName?: string, donorEmail?: string }
- * Returns checkout URL for redirect-based payment
+ * Creates a hosted checkout with the active provider (PAYMENT_PROVIDER) and
+ * returns its URL for a redirect-based payment.
  */
 app.post('/initiate', async (c: Context<{ Bindings: Env }>) => {
   try {
-    const secretKey = c.env.INTASEND_SECRET_KEY;
-    const publishableKey = c.env.INTASEND_PUBLISHABLE_KEY;
-
-    if (!secretKey || !publishableKey) {
+    let provider;
+    try {
+      provider = getPaymentProvider(c.env);
+    } catch {
       return c.json<ApiResponse>({
         success: false,
-        error: { code: 'INTASEND_NOT_CONFIGURED', message: 'Payment gateway not configured' },
+        error: { code: 'PAYMENT_NOT_CONFIGURED', message: 'Payment gateway not configured' },
       }, 500);
     }
 
@@ -69,72 +71,46 @@ app.post('/initiate', async (c: Context<{ Bindings: Env }>) => {
     }
 
     const donationId = crypto.randomUUID();
-    const apiRef = `donation-${donationId}`;
+    const reference = `donation-${donationId}`;
+    const frontendUrl = (c.env.FRONTEND_URL || 'https://orphanage-tracking-frontend.vercel.app').replace(/\/+$/, '');
 
-    const nameParts = donorName.split(' ');
-
-    // Call IntaSend Checkout Link API
-    const payload = {
-      public_key: publishableKey,
-      amount: Math.round(amount * 100) / 100,
-      currency: 'KES',
-      email: donorEmail || undefined,
-      first_name: nameParts[0] || 'Supporter',
-      last_name: nameParts.slice(1).join(' ') || '',
-      country: 'KE',
-      comment: 'Donation to Bethel Rays of Hope',
-      api_ref: apiRef,
-      redirect_url: `/donate`,
-    };
-
-    const response = await fetch('https://api.intasend.com/api/v1/checkout/', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${secretKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('IntaSend API error response:', errorText);
-
-      // Check for authentication errors
-      if (response.status === 401 || errorText.includes('authentication_failed') || errorText.includes('Session expired')) {
+    let checkout;
+    try {
+      checkout = await provider.createCheckout({
+        reference,
+        amount: Math.round(amount * 100) / 100,
+        currency: 'KES',
+        email: donorEmail || undefined,
+        name: donorName,
+        redirectUrl: `${frontendUrl}/donate`,
+        comment: 'Donation to Bethel Rays of Hope',
+      });
+    } catch (error) {
+      if (error instanceof GatewayAuthError) {
         return c.json<ApiResponse>({
           success: false,
           error: { code: 'PAYMENT_GATEWAY_ERROR', message: 'Payment gateway is temporarily unavailable. Please try again later or contact support.' },
         }, 503);
       }
-
-      throw new Error(`IntaSend API error: ${response.status} - ${errorText}`);
+      throw error;
     }
 
-    const intaSendData = (await response.json()) as IntaSendCheckoutResponse;
-    const trackingId = intaSendData.tracking_id || intaSendData.transactions?.[0]?.transaction_id;
-    const checkoutUrl = intaSendData.checkout_url;
-
-    if (!checkoutUrl) {
-      throw new Error('CHECKOUT_URL_MISSING');
-    }
-
-    // Store donation record in D1
-    const db = c.env.DB;
-    await db.prepare(
+    // Store donation record in D1. `request_reference_id` holds our reference
+    // (`donation-<uuid>`); webhooks from either provider are matched on it.
+    await c.env.DB.prepare(
       `INSERT INTO donations (id, intasend_tracking_id, request_reference_id, amount, currency, donor_name, donor_email, status, initiated_at, metadata)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       donationId,
-      trackingId || null,
-      apiRef,
+      provider.name === 'intasend' ? checkout.providerRef || null : null,
+      reference,
       amount,
       'KES',
       donorName,
       donorEmail || null,
       'pending',
       Date.now(),
-      JSON.stringify({ apiRef, checkoutUrl })
+      JSON.stringify({ provider: provider.name, reference, checkoutUrl: checkout.checkoutUrl })
     ).run();
 
     return c.json<ApiResponse>({
@@ -142,9 +118,9 @@ app.post('/initiate', async (c: Context<{ Bindings: Env }>) => {
       message: 'Donation initiated. Redirect to checkout URL to complete payment.',
       data: {
         donationId,
-        trackingId,
+        trackingId: checkout.providerRef,
         amount,
-        checkoutUrl,
+        checkoutUrl: checkout.checkoutUrl,
         status: 'pending',
       },
     });
@@ -156,7 +132,6 @@ app.post('/initiate', async (c: Context<{ Bindings: Env }>) => {
     }, 500);
   }
 });
-
 /**
  * Apply an IntaSend webhook event to the donations table.
  * Caller must have authenticated the event (see isValidIntaSendChallenge).

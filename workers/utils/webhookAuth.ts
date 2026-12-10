@@ -27,3 +27,27 @@ export function isValidIntaSendChallenge(
   if (typeof provided !== 'string' || provided.length === 0) return false;
   return safeEqual(provided, expected);
 }
+
+/**
+ * Paystack signs the raw request body with HMAC-SHA512 (hex) using the secret key
+ * and sends it in the `x-paystack-signature` header.
+ */
+export async function verifyPaystackSignature(
+  rawBody: string,
+  signature: string | undefined | null,
+  secretKey: string | undefined,
+): Promise<boolean> {
+  if (!secretKey || !signature) return false;
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secretKey),
+    { name: 'HMAC', hash: 'SHA-512' },
+    false,
+    ['sign'],
+  );
+  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(rawBody));
+  const expected = Array.from(new Uint8Array(mac))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return safeEqual(expected, signature.toLowerCase());
+}
