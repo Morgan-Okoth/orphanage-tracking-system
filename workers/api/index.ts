@@ -24,7 +24,9 @@ export interface Env {
   ENCRYPTION_KEY: string;
   INTASEND_SECRET_KEY: string;
   INTASEND_CALLBACK_URL: string;
+  INTASEND_PUBLISHABLE_KEY?: string;
   INTASEND_WEBHOOK_CHALLENGE?: string;
+  FRONTEND_URL?: string;
   INTASEND_DEVICE_ID?: string;
   RESEND_API_KEY: string;
   AT_API_KEY: string;

@@ -57,6 +57,7 @@ function makeEnv() {
     AT_USERNAME: 'sandbox',
     AT_SENDER_ID: 'TEST',
     ENVIRONMENT: 'test',
+    INTASEND_WEBHOOK_CHALLENGE: 'test-challenge',
     JWT_EXPIRY: '3600',
     REFRESH_TOKEN_EXPIRY: '604800',
   };
@@ -236,7 +237,7 @@ describe('M-Pesa webhook', () => {
     const res = await app.request('/api/v1/payments/webhook', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ invalid: 'payload' }),
+      body: JSON.stringify({ invalid: 'payload', challenge: 'test-challenge' }),
     });
     expect(res.status).toBe(400);
     const body = await res.json() as any;
@@ -257,6 +258,7 @@ describe('M-Pesa webhook', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        challenge: 'test-challenge',
         Body: {
           stkCallback: {
             MerchantRequestID: 'test',

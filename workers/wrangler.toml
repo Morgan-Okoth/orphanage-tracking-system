@@ -63,9 +63,8 @@ binding = "AI"
 ENVIRONMENT = "development"
 JWT_EXPIRY = "3600"
 REFRESH_TOKEN_EXPIRY = "604800"
-INTASEND_SECRET_KEY = "ISSecretKey_live_81385c5e-be68-4101-93d8-e2b11b2d00f7"
 INTASEND_CALLBACK_URL = "https://financial-transparency-api.morgan-ent.workers.dev/api/v1/payments/webhook"
-INTASEND_PUBLISHABLE_KEY = "ISPubKey_live_24e373a7-0100-4aa2-9585-cab9a7c266e9"
+FRONTEND_URL = "https://orphanage-tracking-frontend.vercel.app"
 
 # ─── Production environment ───────────────────────────────────────────────────
 [env.production]
@@ -78,9 +77,8 @@ binding = "AI"
 ENVIRONMENT = "production"
 JWT_EXPIRY = "3600"
 REFRESH_TOKEN_EXPIRY = "604800"
-INTASEND_SECRET_KEY = "ISSecretKey_live_81385c5e-be68-4101-93d8-e2b11b2d00f7"
 INTASEND_CALLBACK_URL = "https://financial-transparency-api.morgan-ent.workers.dev/api/v1/payments/webhook"
-INTASEND_PUBLISHABLE_KEY = "ISPubKey_live_24e373a7-0100-4aa2-9585-cab9a7c266e9"
+FRONTEND_URL = "https://orphanage-tracking-frontend.vercel.app"
 
 [[env.production.d1_databases]]
 binding = "DB"
@@ -130,6 +128,7 @@ dead_letter_queue = "sms-notifications-prod-dlq"
 # ENCRYPTION_KEY  - Must be a 64-char hex string (32 bytes for AES-256-GCM)
 #                   Generate: openssl rand -hex 32
 # INTASEND_SECRET_KEY
+# INTASEND_PUBLISHABLE_KEY
 # INTASEND_CALLBACK_URL
 # INTASEND_WEBHOOK_CHALLENGE
 # INTASEND_DEVICE_ID

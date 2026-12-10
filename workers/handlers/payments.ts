@@ -3,6 +3,8 @@ import { PaymentService } from '../services/paymentService';
 import { ApiResponse } from '../types';
 import { z } from 'zod';
 import { initiatePaymentSchema } from '../utils/schemas';
+import { isValidIntaSendChallenge } from '../utils/webhookAuth';
+import { isDonationEvent, processDonationEvent } from './donations';
 
 /**
  * Payment handlers
@@ -117,6 +119,23 @@ export const paymentHandlers = {
   async handleWebhook(c: Context): Promise<Response> {
     try {
       const callbackData = await c.req.json();
+
+      // Authenticate: IntaSend sends the dashboard-configured challenge in every event.
+      if (!isValidIntaSendChallenge(callbackData?.challenge, c.env.INTASEND_WEBHOOK_CHALLENGE)) {
+        return c.json<ApiResponse>({
+          success: false,
+          error: {
+            code: 'INVALID_WEBHOOK_CHALLENGE',
+            message: 'Webhook challenge validation failed',
+          },
+        }, 401);
+      }
+
+      // Donation events share this webhook URL (IntaSend allows one per account).
+      if (await isDonationEvent(c.env.DB, callbackData)) {
+        await processDonationEvent(c.env.DB, callbackData);
+        return c.json<ApiResponse>({ success: true, message: 'Donation processed' }, 200);
+      }
 
       // Validate callback structure
       if (!callbackData.tracking_id) {

@@ -187,6 +187,23 @@ function buildCleanMockOrm(
   return chain;
 }
 
+/**
+ * detectAmountOutliers loads every request of a type and computes stddev in JS,
+ * so an outlier needs a population of normal rows around it.
+ */
+function withBaseline(
+  outlier: { id: string; studentId: string; amount: number },
+  base = 1000,
+  count = 20,
+) {
+  const normal = Array.from({ length: count - 1 }, (_, i) => ({
+    id: `base-${i}`,
+    studentId: `base-student-${i}`,
+    amount: base,
+  }));
+  return [...normal, outlier];
+}
+
 // ─── detectRepeatedRequests ───────────────────────────────────────────────────
 
 describe('detectRepeatedRequests', () => {
@@ -302,7 +319,7 @@ describe('detectAmountOutliers', () => {
       ...REQUEST_TYPES.slice(1).map(() => ({ mean: null, stddev: null })),
     ];
     const typeOutliers = [
-      [{ id: 'req-1', studentId: 'student-1', amount: 1500 }],
+      withBaseline({ id: 'req-1', studentId: 'student-1', amount: 1500 }),
       ...REQUEST_TYPES.slice(1).map(() => []),
     ];
     const orm = buildCleanMockOrm([], typeStats, typeOutliers);
@@ -332,12 +349,13 @@ describe('detectAmountOutliers', () => {
 
   it('flags a request exactly at the threshold (>= threshold)', async () => {
     // mean=1000, stddev=100 → threshold=1300; amount=1300 is at threshold
+    // 9 rows at 0 and one at 1000: mean=100, stddev=300, threshold=1000 exactly
     const typeStats = [
-      { mean: 1000, stddev: 100 },
+      { mean: 100, stddev: 300 },
       ...REQUEST_TYPES.slice(1).map(() => ({ mean: null, stddev: null })),
     ];
     const typeOutliers = [
-      [{ id: 'req-1', studentId: 'student-1', amount: 1300 }],
+      withBaseline({ id: 'req-1', studentId: 'student-1', amount: 1000 }, 0, 10),
       ...REQUEST_TYPES.slice(1).map(() => []),
     ];
     const orm = buildCleanMockOrm([], typeStats, typeOutliers);
@@ -353,7 +371,7 @@ describe('detectAmountOutliers', () => {
       ...REQUEST_TYPES.slice(1).map(() => ({ mean: null, stddev: null })),
     ];
     const typeOutliers = [
-      [{ id: 'req-1', studentId: 'student-1', amount: 1500 }],
+      withBaseline({ id: 'req-1', studentId: 'student-1', amount: 1500 }),
       ...REQUEST_TYPES.slice(1).map(() => []),
     ];
     const orm = buildCleanMockOrm([], typeStats, typeOutliers);
@@ -369,7 +387,7 @@ describe('detectAmountOutliers', () => {
       ...REQUEST_TYPES.slice(1).map(() => ({ mean: null, stddev: null })),
     ];
     const typeOutliers = [
-      [{ id: 'req-1', studentId: 'student-1', amount: 1500 }],
+      withBaseline({ id: 'req-1', studentId: 'student-1', amount: 1500 }),
       ...REQUEST_TYPES.slice(1).map(() => []),
     ];
     const orm = buildCleanMockOrm([], typeStats, typeOutliers);
@@ -385,7 +403,7 @@ describe('detectAmountOutliers', () => {
       ...REQUEST_TYPES.slice(1).map(() => ({ mean: null, stddev: null })),
     ];
     const typeOutliers = [
-      [{ id: 'req-1', studentId: 'student-1', amount: 1500 }],
+      withBaseline({ id: 'req-1', studentId: 'student-1', amount: 1500 }),
       ...REQUEST_TYPES.slice(1).map(() => []),
     ];
     const orm = buildCleanMockOrm([], typeStats, typeOutliers);
@@ -402,7 +420,7 @@ describe('detectAmountOutliers', () => {
       ...REQUEST_TYPES.slice(1).map(() => ({ mean: null, stddev: null })),
     ];
     const typeOutliers = [
-      [{ id: 'req-1', studentId: 'student-1', amount: 1500 }],
+      withBaseline({ id: 'req-1', studentId: 'student-1', amount: 1500 }),
       ...REQUEST_TYPES.slice(1).map(() => []),
     ];
     const orm = buildCleanMockOrm([], typeStats, typeOutliers);
@@ -420,8 +438,8 @@ describe('detectAmountOutliers', () => {
       ...REQUEST_TYPES.slice(2).map(() => ({ mean: null, stddev: null })),
     ];
     const typeOutliers = [
-      [{ id: 'req-1', studentId: 'student-1', amount: 1500 }],
-      [{ id: 'req-2', studentId: 'student-2', amount: 800 }],
+      withBaseline({ id: 'req-1', studentId: 'student-1', amount: 1500 }),
+      withBaseline({ id: 'req-2', studentId: 'student-2', amount: 800 }, 500),
       ...REQUEST_TYPES.slice(2).map(() => []),
     ];
     const orm = buildCleanMockOrm([], typeStats, typeOutliers);
@@ -449,7 +467,7 @@ describe('detectAnomalies', () => {
       ...REQUEST_TYPES.slice(1).map(() => ({ mean: null, stddev: null })),
     ];
     const typeOutliers = [
-      [{ id: 'req-1', studentId: 'student-2', amount: 1500 }],
+      withBaseline({ id: 'req-1', studentId: 'student-2', amount: 1500 }),
       ...REQUEST_TYPES.slice(1).map(() => []),
     ];
 
