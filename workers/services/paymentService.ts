@@ -1,12 +1,18 @@
 import { D1Database } from '@cloudflare/workers-types';
 import { Context } from 'hono';
-import { eq } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { transactions, requests, users } from '../db/schema';
-import { RequestStatus, AuditAction } from '../types';
+import { RequestStatus, AuditAction, UserRole } from '../types';
 import { NotificationService } from './notificationService';
 import { auditLog } from './auditService';
 import { PaystackProvider, resolveProviderName, type ProviderName } from './providers';
+
+/** The authenticated user asking to read a payment. */
+export interface PaymentViewer {
+  userId: string;
+  role: UserRole | string;
+}
 
 interface IntaSendConfig {
   secretKey: string;
@@ -343,6 +349,16 @@ export class PaymentService {
       return;
     }
 
+    // Duplicate or late event: a payout that has left `pending` is final.
+    // Ignore it so notifications, audit rows and timestamps are not repeated.
+    if (transaction.status !== 'pending') {
+      console.warn('Ignoring webhook for already-settled transaction', {
+        transactionId: transaction.id,
+        currentStatus: transaction.status,
+      });
+      return;
+    }
+
     const payout = callbackData.transactions?.[0];
     const providerReference = payout?.provider_reference;
     const statusCode = payout?.status_code ?? callbackData.status_code;
@@ -353,7 +369,9 @@ export class PaymentService {
       String(status).toLowerCase() === 'completed';
 
     if (isSuccess) {
-      await this.db
+      // Atomic pending -> completed. Two webhooks racing past the check above
+      // cannot both win: only one UPDATE matches `status = 'pending'`.
+      const moved = await this.db
         .update(transactions)
         .set({
           status: 'completed',
@@ -364,7 +382,11 @@ export class PaymentService {
             callbackData,
           }),
         })
-        .where(eq(transactions.id, transaction.id));
+        .where(and(eq(transactions.id, transaction.id), eq(transactions.status, 'pending')));
+
+      if (!this.rowsChanged(moved)) {
+        return;
+      }
 
       await this.db
         .update(requests)
@@ -418,7 +440,7 @@ export class PaymentService {
         String(status) ||
         'IntaSend payout failed';
 
-      await this.db
+      const moved = await this.db
         .update(transactions)
         .set({
           status: 'failed',
@@ -428,7 +450,11 @@ export class PaymentService {
             callbackData,
           }),
         })
-        .where(eq(transactions.id, transaction.id));
+        .where(and(eq(transactions.id, transaction.id), eq(transactions.status, 'pending')));
+
+      if (!this.rowsChanged(moved)) {
+        return;
+      }
 
       await auditLog(
         null,
@@ -447,17 +473,51 @@ export class PaymentService {
     }
   }
 
-  async getPaymentById(transactionId: string): Promise<any> {
-    const transaction = await this.db
-      .select()
-      .from(transactions)
-      .where(eq(transactions.id, transactionId))
-      .get();
+  /**
+   * True when a conditional UPDATE changed a row. D1 reports this as
+   * `meta.changes`. If the driver result has no such field we throw rather
+   * than guess, so the webhook returns 500 and the provider retries.
+   */
+  private rowsChanged(result: unknown): boolean {
+    const changes = (result as { meta?: { changes?: unknown } } | undefined)?.meta?.changes;
+    if (typeof changes !== 'number') {
+      throw new Error('UNEXPECTED_D1_UPDATE_RESULT');
+    }
+    return changes > 0;
+  }
 
-    if (!transaction) {
-      throw new Error('TRANSACTION_NOT_FOUND');
+  /**
+   * Who may read a payment: admins (any), a student only for their own request.
+   * Anyone else gets TRANSACTION_NOT_FOUND so existence is not revealed.
+   */
+  private async assertViewerCanRead(
+    transaction: typeof transactions.$inferSelect,
+    viewer: PaymentViewer,
+  ): Promise<void> {
+    if (
+      viewer.role === UserRole.ADMIN_LEVEL_1 ||
+      viewer.role === UserRole.ADMIN_LEVEL_2 ||
+      viewer.role === UserRole.SUPERADMIN
+    ) {
+      return;
     }
 
+    if (viewer.role === UserRole.STUDENT) {
+      const request = await this.db
+        .select()
+        .from(requests)
+        .where(eq(requests.id, transaction.requestId))
+        .get();
+
+      if (request && request.studentId === viewer.userId) {
+        return;
+      }
+    }
+
+    throw new Error('TRANSACTION_NOT_FOUND');
+  }
+
+  private toPaymentView(transaction: typeof transactions.$inferSelect) {
     return {
       id: transaction.id,
       requestId: transaction.requestId,
@@ -473,7 +533,22 @@ export class PaymentService {
     };
   }
 
-  async getPaymentByRequestId(requestId: string): Promise<any> {
+  async getPaymentById(transactionId: string, viewer: PaymentViewer): Promise<any> {
+    const transaction = await this.db
+      .select()
+      .from(transactions)
+      .where(eq(transactions.id, transactionId))
+      .get();
+
+    if (!transaction) {
+      throw new Error('TRANSACTION_NOT_FOUND');
+    }
+
+    await this.assertViewerCanRead(transaction, viewer);
+    return this.toPaymentView(transaction);
+  }
+
+  async getPaymentByRequestId(requestId: string, viewer: PaymentViewer): Promise<any> {
     const transaction = await this.db
       .select()
       .from(transactions)
@@ -484,19 +559,8 @@ export class PaymentService {
       throw new Error('TRANSACTION_NOT_FOUND');
     }
 
-    return {
-      id: transaction.id,
-      requestId: transaction.requestId,
-      amount: transaction.amount,
-      currency: transaction.currency,
-      intasendTrackingId: transaction.mpesaTransactionId,
-      providerReference: transaction.mpesaReceiptNumber,
-      phoneNumber: transaction.phoneNumber,
-      status: transaction.status,
-      initiatedAt: transaction.initiatedAt,
-      completedAt: transaction.completedAt,
-      failureReason: transaction.failureReason,
-    };
+    await this.assertViewerCanRead(transaction, viewer);
+    return this.toPaymentView(transaction);
   }
 
   async listPayments(page: number = 1, limit: number = 50): Promise<any> {

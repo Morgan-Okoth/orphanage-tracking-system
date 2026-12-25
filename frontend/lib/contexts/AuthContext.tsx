@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { User } from '../types/user';
 import { authApi, LoginRequest } from '../api/auth';
+import { clearAllOfflineData } from '../hooks/useOfflineDraft';
 
 interface AuthContextValue {
   user: User | null;
@@ -56,6 +57,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       localStorage.removeItem('accessToken');
       localStorage.removeItem('refreshToken');
+      // Offline drafts and caches belong to the person who just left.
+      await clearAllOfflineData();
       setUser(null);
     }
   }, []);

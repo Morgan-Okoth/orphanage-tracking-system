@@ -66,6 +66,36 @@ export function useOfflineDraft<T>(key: string) {
   return { saveDraft, loadDraft, clearDraft };
 }
 
+/**
+ * Remove everything this app keeps offline on the device: the draft database
+ * and any Cache Storage entries (including pages cached by older service
+ * workers). Called on logout so the next person on a shared phone sees nothing.
+ * Best effort: never throws and never waits on a blocked delete.
+ */
+export async function clearAllOfflineData(): Promise<void> {
+  try {
+    if (typeof indexedDB !== 'undefined' && indexedDB) {
+      await new Promise<void>((resolve) => {
+        const req = indexedDB.deleteDatabase(DB_NAME);
+        req.onsuccess = () => resolve();
+        req.onerror = () => resolve();
+        req.onblocked = () => resolve();
+      });
+    }
+  } catch {
+    // Best effort
+  }
+
+  try {
+    if (typeof caches !== 'undefined' && caches) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((key) => caches.delete(key)));
+    }
+  } catch {
+    // Best effort
+  }
+}
+
 /** Register the service worker */
 export function useServiceWorker() {
   useEffect(() => {

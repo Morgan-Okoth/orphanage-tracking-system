@@ -6,6 +6,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { aggregateStats } from './publicStatsService';
+import { donations, transactions } from '../db/schema';
 import { RequestStatus, RequestType } from '../types';
 
 // ─── Mock drizzle-orm/d1 ─────────────────────────────────────────────────────
@@ -57,6 +58,7 @@ function fakeD1(): D1Database {
  */
 function buildMockDb(options: {
   totalReceived?: number;
+  totalDisbursed?: number;
   requestsApproved?: number;
   requestsRejected?: number;
   perTypeCount?: number;
@@ -65,6 +67,7 @@ function buildMockDb(options: {
 }) {
   const {
     totalReceived = 50000,
+    totalDisbursed = 30000,
     requestsApproved = 10,
     requestsRejected = 2,
     perTypeCount = 3,
@@ -76,15 +79,17 @@ function buildMockDb(options: {
 
   // Build the sequence of .get() return values
   const sequence = [
-    // 1. total received (transactions sum)
+    // 1. total received (completed donations sum)
     { total: totalReceived },
-    // 2. requests approved count
+    // 2. total disbursed (completed payout transactions sum)
+    { total: totalDisbursed },
+    // 3. requests approved count
     { count: requestsApproved },
-    // 3. requests rejected count
+    // 4. requests rejected count
     { count: requestsRejected },
-    // 4–8. per-type queries (one per RequestType)
+    // 5–9. per-type queries (one per RequestType)
     ...allRequestTypes.map(() => ({ count: perTypeCount, total: perTypeAmount })),
-    // 9. upsert check (existing row)
+    // 10. upsert check (existing row)
     existingRow,
   ];
 
@@ -92,10 +97,14 @@ function buildMockDb(options: {
 
   const insertedRows: any[] = [];
   const updatedSets: any[] = [];
+  const fromTables: any[] = [];
 
   const db = {
     select: vi.fn().mockReturnThis(),
-    from: vi.fn().mockReturnThis(),
+    from: vi.fn().mockImplementation(function (this: any, table: any) {
+      fromTables.push(table);
+      return this;
+    }),
     where: vi.fn().mockReturnThis(),
     get: vi.fn().mockImplementation(() => {
       const result = sequence[callIndex] ?? null;
@@ -114,7 +123,7 @@ function buildMockDb(options: {
     }),
   };
 
-  return { db, insertedRows, updatedSets };
+  return { db, insertedRows, updatedSets, fromTables };
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
@@ -134,7 +143,7 @@ describe('aggregateStats', () => {
     expect(stats.date).toBe(today);
   });
 
-  it('sets totalReceived from completed transaction sum', async () => {
+  it('sets totalReceived from the completed donations sum', async () => {
     const { db } = buildMockDb({ totalReceived: 75000 });
     vi.mocked(drizzle).mockReturnValue(db as any);
 
@@ -143,13 +152,25 @@ describe('aggregateStats', () => {
     expect(stats.totalReceived).toBe(75000);
   });
 
-  it('sets totalDisbursed equal to totalReceived', async () => {
-    const { db } = buildMockDb({ totalReceived: 42000 });
+  it('sets totalDisbursed from the completed payouts sum, not from totalReceived', async () => {
+    const { db } = buildMockDb({ totalReceived: 42000, totalDisbursed: 12500 });
     vi.mocked(drizzle).mockReturnValue(db as any);
 
     const stats = await aggregateStats(fakeD1());
 
-    expect(stats.totalDisbursed).toBe(stats.totalReceived);
+    expect(stats.totalReceived).toBe(42000);
+    expect(stats.totalDisbursed).toBe(12500);
+    expect(stats.totalDisbursed).not.toBe(stats.totalReceived);
+  });
+
+  it('reads received from the donations table and disbursed from the transactions table', async () => {
+    const { db, fromTables } = buildMockDb({});
+    vi.mocked(drizzle).mockReturnValue(db as any);
+
+    await aggregateStats(fakeD1());
+
+    expect(fromTables[0]).toBe(donations);
+    expect(fromTables[1]).toBe(transactions);
   });
 
   it('sets requestsApproved from PAID request count', async () => {
@@ -249,6 +270,7 @@ describe('aggregateStats', () => {
     const allRequestTypes = Object.values(RequestType);
     const sequence = [
       { total: null },       // totalReceived
+      { total: null },       // totalDisbursed
       { count: null },       // requestsApproved
       { count: null },       // requestsRejected
       ...allRequestTypes.map(() => ({ count: null, total: null })),
