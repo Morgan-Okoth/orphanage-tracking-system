@@ -1,67 +1,45 @@
-const CACHE_NAME = 'fts-v2';
-const STATIC_ASSETS = [
-  '/',
-  '/public-transparency',
-  '/login',
-];
+// Service worker: static files only.
+//
+// Rules (money app, shared phones):
+//  - Only the exact files in STATIC_ASSETS are ever cached.
+//  - Pages (HTML), Next.js data, API responses and anything personal are never
+//    cached. They always go straight to the network.
+//  - No background sync and no offline request queue.
+//
+// Bump CACHE_NAME whenever this file changes. Activation deletes every cache
+// whose name differs, which also removes pages cached by older versions.
+const CACHE_NAME = 'fts-static-v3';
 
-// Install: cache static shell
+const STATIC_ASSETS = ['/manifest.json', '/logo.png', '/logo-favicon.png'];
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS))
-  );
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)));
+  // Replace the previous worker (and its old caches) straight away.
+  // An "update available" prompt replaces this in the PWA phase.
   self.skipWaiting();
 });
 
-// Activate: clean old caches
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))),
   );
   self.clients.claim();
 });
 
-// Fetch: network-first for pages, bypass service worker for Next.js static assets
 self.addEventListener('fetch', (event) => {
   const { request } = event;
+  if (request.method !== 'GET') return;
+
   const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
 
-  // Skip non-GET and cross-origin requests
-  if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  // Only exact allowlisted static files are served from cache.
+  // Everything else (pages, /_next/*, API) is left to the browser/network.
+  if (!STATIC_ASSETS.includes(url.pathname)) return;
 
-  // API calls: network-only (never cache)
-  if (url.pathname.startsWith('/api/')) return;
-
-  // Next.js static assets (chunks, CSS, images): let browser handle natively
-  // These have hash-based filenames that change on every build, so caching causes 404s
-  if (url.pathname.startsWith('/_next/static/') || url.pathname.startsWith('/_next/data/')) {
-    return;
-  }
-
-  // Pages: network-first with cache fallback
   event.respondWith(
-    fetch(request)
-      .then((res) => {
-        if (res.status === 200) {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-        }
-        return res;
-      })
-      .catch(() => caches.match(request).then((cached) => cached || Response.error()))
+    caches.match(request).then((cached) => cached || fetch(request)),
   );
 });
-
-// Background sync for offline form submissions
-self.addEventListener('sync', (event) => {
-  if (event.tag === 'sync-requests') {
-    event.waitUntil(syncPendingRequests());
-  }
-});
-
-async function syncPendingRequests() {
-  const clients = await self.clients.matchAll();
-  clients.forEach((client) => client.postMessage({ type: 'SYNC_REQUESTS' }));
-}

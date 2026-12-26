@@ -1,8 +1,6 @@
 import { Context } from 'hono';
 import { PaymentService } from '../services/paymentService';
 import { ApiResponse } from '../types';
-import { z } from 'zod';
-import { initiatePaymentSchema } from '../utils/schemas';
 import { isValidIntaSendChallenge } from '../utils/webhookAuth';
 import { isDonationEvent, processDonationEvent } from './donations';
 
@@ -13,102 +11,20 @@ import { isDonationEvent, processDonationEvent } from './donations';
 export const paymentHandlers = {
   /**
    * POST /api/v1/payments/initiate
-   * Initiate IntaSend payout for a verified request
-   * Requirements: 7.1, 7.5
+   *
+   * DISABLED (Phase 0). Per-request admin payouts are replaced by allowance
+   * withdrawals. This endpoint never reaches PaymentService, so it cannot call
+   * a payment provider or send money. It answers 410 Gone for every caller.
    */
   async initiatePayment(c: Context): Promise<Response> {
-    try {
-      const body = await c.req.json();
-      const validated = initiatePaymentSchema.parse(body);
-
-      const user = c.get('user');
-      if (!user) {
-        return c.json<ApiResponse>({
-          success: false,
-          error: {
-            code: 'UNAUTHORIZED',
-            message: 'Authentication required',
-          },
-        }, 401);
-      }
-
-      const paymentService = new PaymentService(c.env.DB, c.env);
-      const result = await paymentService.initiatePayment(
-        validated.requestId,
-        validated.phoneNumber,
-        user.userId,
-        c
-      );
-
-      return c.json<ApiResponse>({
-        success: true,
-        message: 'Payout initiated successfully',
-        data: result,
-      }, 200);
-    } catch (error) {
-      console.error('Initiate payment error:', error);
-
-      if (error instanceof z.ZodError) {
-        return c.json<ApiResponse>({
-          success: false,
-          error: {
-            code: 'VALIDATION_ERROR',
-            message: 'Invalid request data',
-            details: error.errors,
-          },
-        }, 400);
-      }
-
-      if (error instanceof Error) {
-        if (error.message === 'REQUEST_NOT_FOUND') {
-          return c.json<ApiResponse>({
-            success: false,
-            error: {
-              code: 'REQUEST_NOT_FOUND',
-              message: 'Request not found',
-            },
-          }, 404);
-        }
-
-        if (error.message === 'REQUEST_NOT_VERIFIED') {
-          return c.json<ApiResponse>({
-            success: false,
-            error: {
-              code: 'REQUEST_NOT_VERIFIED',
-              message: 'Request must be verified before payment can be initiated',
-            },
-          }, 400);
-        }
-
-        if (error.message === 'PAYMENT_ALREADY_EXISTS') {
-          return c.json<ApiResponse>({
-            success: false,
-            error: {
-              code: 'PAYMENT_ALREADY_EXISTS',
-              message: 'Payment already exists for this request',
-            },
-          }, 400);
-        }
-
-        if (error.message === 'STUDENT_NOT_FOUND') {
-          return c.json<ApiResponse>({
-            success: false,
-            error: {
-              code: 'STUDENT_NOT_FOUND',
-              message: 'Student not found',
-            },
-          }, 404);
-        }
-      }
-
-      return c.json<ApiResponse>({
-        success: false,
-        error: {
-          code: 'PAYMENT_INITIATION_FAILED',
-          message: 'Failed to initiate IntaSend payout',
-        },
-      }, 500);
-    }
+    return c.json<ApiResponse>({
+      success: false,
+      error: {
+        code: 'PAYOUT_ENDPOINT_DISABLED',
+        message:
+          'Per-request payouts have been disabled. Payments are now made through student allowance withdrawals.',
+      },
+    }, 410);
   },
 
   /**
@@ -197,8 +113,19 @@ export const paymentHandlers = {
         }, 400);
       }
 
+      const user = c.get('user');
+      if (!user) {
+        return c.json<ApiResponse>({
+          success: false,
+          error: { code: 'UNAUTHORIZED', message: 'Authentication required' },
+        }, 401);
+      }
+
       const paymentService = new PaymentService(c.env.DB, c.env);
-      const payment = await paymentService.getPaymentById(transactionId);
+      const payment = await paymentService.getPaymentById(transactionId, {
+        userId: user.userId,
+        role: user.role,
+      });
 
       return c.json<ApiResponse>({
         success: true,
@@ -246,8 +173,19 @@ export const paymentHandlers = {
         }, 400);
       }
 
+      const user = c.get('user');
+      if (!user) {
+        return c.json<ApiResponse>({
+          success: false,
+          error: { code: 'UNAUTHORIZED', message: 'Authentication required' },
+        }, 401);
+      }
+
       const paymentService = new PaymentService(c.env.DB, c.env);
-      const payment = await paymentService.getPaymentByRequestId(requestId);
+      const payment = await paymentService.getPaymentByRequestId(requestId, {
+        userId: user.userId,
+        role: user.role,
+      });
 
       return c.json<ApiResponse>({
         success: true,

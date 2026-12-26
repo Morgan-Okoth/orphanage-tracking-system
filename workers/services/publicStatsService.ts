@@ -9,7 +9,7 @@
 import { D1Database } from '@cloudflare/workers-types';
 import { eq, sum, count, and } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
-import { transactions, requests, publicStatistics } from '../db/schema';
+import { transactions, requests, publicStatistics, donations } from '../db/schema';
 import { RequestStatus, RequestType } from '../types';
 
 /** Shape of the aggregated statistics stored per day */
@@ -43,17 +43,23 @@ export async function aggregateStats(database: D1Database): Promise<DailyStats> 
   const db = drizzle(database);
   const date = todayISODate();
 
-  // 1. Total received = sum of all completed transaction amounts
+  // 1. Total received = sum of completed donations (money coming in)
   const receivedResult = await db
+    .select({ total: sum(donations.amount) })
+    .from(donations)
+    .where(eq(donations.status, 'completed'))
+    .get();
+
+  const totalReceived = Number(receivedResult?.total ?? 0);
+
+  // 2. Total disbursed = sum of completed payouts (money going out to beneficiaries)
+  const disbursedResult = await db
     .select({ total: sum(transactions.amount) })
     .from(transactions)
     .where(eq(transactions.status, 'completed'))
     .get();
 
-  const totalReceived = Number(receivedResult?.total ?? 0);
-
-  // 2. Total disbursed = same as total received (funds disbursed to beneficiaries)
-  const totalDisbursed = totalReceived;
+  const totalDisbursed = Number(disbursedResult?.total ?? 0);
 
   // 3. Requests approved = count of requests with status PAID (fully processed)
   const approvedResult = await db

@@ -29,6 +29,10 @@ vi.mock('./notificationService', () => {
 
 // Import after mocks are set up
 import { PaymentService } from './paymentService';
+import { auditLog } from './auditService';
+import { UserRole } from '../types';
+
+const ADMIN_VIEWER = { userId: 'admin-1', role: UserRole.ADMIN_LEVEL_1 };
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -216,10 +220,13 @@ function setupInsertOk() {
   });
 }
 
+const UPDATE_OK = { success: true, meta: { changes: 1 } };
+const UPDATE_NO_ROWS = { success: true, meta: { changes: 0 } };
+
 function setupUpdateOk() {
   mockDb.update.mockReturnValue({
     set: vi.fn().mockReturnValue({
-      where: vi.fn().mockResolvedValue(undefined),
+      where: vi.fn().mockResolvedValue(UPDATE_OK),
     }),
   });
 }
@@ -377,7 +384,7 @@ describe('PaymentService', () => {
       mockDb.update.mockReturnValue({
         set: vi.fn().mockImplementation((data: any) => {
           setCalls.push(data);
-          return { where: vi.fn().mockResolvedValue(undefined) };
+          return { where: vi.fn().mockResolvedValue(UPDATE_OK) };
         }),
       });
 
@@ -477,7 +484,7 @@ describe('PaymentService', () => {
       const transaction = makeTransaction({ status: 'completed', mpesaReceiptNumber: 'NLJ7RT61SV' });
       setupSelectReturning(transaction);
 
-      const result = await service.getPaymentById('txn-1');
+      const result = await service.getPaymentById('txn-1', ADMIN_VIEWER);
 
       expect(result).toBeDefined();
       expect(result.id).toBe('txn-1');
@@ -491,14 +498,14 @@ describe('PaymentService', () => {
     it('should throw TRANSACTION_NOT_FOUND for a non-existent transaction ID', async () => {
       setupSelectReturning(null);
 
-      await expect(service.getPaymentById('non-existent')).rejects.toThrow('TRANSACTION_NOT_FOUND');
+      await expect(service.getPaymentById('non-existent', ADMIN_VIEWER)).rejects.toThrow('TRANSACTION_NOT_FOUND');
     });
 
     it('should return all required transaction fields', async () => {
       const transaction = makeTransaction();
       setupSelectReturning(transaction);
 
-      const result = await service.getPaymentById('txn-1');
+      const result = await service.getPaymentById('txn-1', ADMIN_VIEWER);
 
       expect(result).toHaveProperty('id');
       expect(result).toHaveProperty('requestId');
@@ -551,5 +558,257 @@ describe('PaymentService', () => {
 
       expect(fetchMock).not.toHaveBeenCalled();
     });
+  });
+});
+
+// ─── Phase 0: duplicate / replayed / late webhooks ───────────────────────────
+
+/** Collect every bound parameter value inside a drizzle SQL condition. */
+function collectParams(node: any, out: unknown[] = []): unknown[] {
+  if (node === null || node === undefined) return out;
+  if (Array.isArray(node)) {
+    node.forEach((n) => collectParams(n, out));
+    return out;
+  }
+  if (typeof node === 'object') {
+    if ('queryChunks' in node) collectParams(node.queryChunks, out);
+    else if ('value' in node && !Array.isArray(node.value)) out.push(node.value);
+    else if ('value' in node) collectParams(node.value, out);
+  }
+  return out;
+}
+
+describe('PaymentService - duplicate and replayed webhooks (Phase 0)', () => {
+  let service: PaymentService;
+  let ctx: ReturnType<typeof makeContext>;
+  let queueEmail: ReturnType<typeof vi.fn>;
+  let queueSMS: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ctx = makeContext();
+    service = new PaymentService({} as D1Database, ctx.env);
+    queueEmail = (service as any).notificationService.queueEmail;
+    queueSMS = (service as any).notificationService.queueSMS;
+  });
+
+  function expectNothingHappened() {
+    expect(mockDb.update).not.toHaveBeenCalled();
+    expect(queueEmail).not.toHaveBeenCalled();
+    expect(queueSMS).not.toHaveBeenCalled();
+    expect(auditLog).not.toHaveBeenCalled();
+  }
+
+  it('ignores a success webhook for a transaction that is already completed', async () => {
+    setupSelectReturning(makeTransaction({ status: 'completed' }));
+    setupUpdateOk();
+
+    await expect(service.handleCallback(makeSuccessCallback(), ctx)).resolves.toBeUndefined();
+
+    expectNothingHappened();
+  });
+
+  it('ignores a failure webhook for a transaction that is already completed (no downgrade)', async () => {
+    setupSelectReturning(makeTransaction({ status: 'completed' }));
+    setupUpdateOk();
+
+    await service.handleCallback(makeFailureCallback(), ctx);
+
+    expectNothingHappened();
+  });
+
+  it('ignores a success webhook for a transaction that already failed', async () => {
+    setupSelectReturning(makeTransaction({ status: 'failed' }));
+    setupUpdateOk();
+
+    await service.handleCallback(makeSuccessCallback(), ctx);
+
+    expectNothingHappened();
+  });
+
+  it('ignores a repeated failure webhook (no second audit row)', async () => {
+    setupSelectReturning(makeTransaction({ status: 'failed' }));
+    setupUpdateOk();
+
+    await service.handleCallback(makeFailureCallback(), ctx);
+
+    expectNothingHappened();
+  });
+
+  it('settles once when the same success webhook is delivered twice', async () => {
+    const pending = makeTransaction({ status: 'pending' });
+    const completed = makeTransaction({ status: 'completed' });
+
+    // Delivery 1 sees pending (+ request + student for the notification).
+    // Delivery 2 sees the settled row.
+    setupSelectSequence([pending, makeRequest(), makeStudent(), completed]);
+    setupUpdateOk();
+
+    await service.handleCallback(makeSuccessCallback(), ctx);
+    await service.handleCallback(makeSuccessCallback(), ctx);
+
+    expect(mockDb.update).toHaveBeenCalledTimes(2); // transaction + request, delivery 1 only
+    expect(queueEmail).toHaveBeenCalledTimes(1);
+    expect(queueSMS).toHaveBeenCalledTimes(1);
+    expect(auditLog).toHaveBeenCalledTimes(1);
+  });
+
+  it('only moves a transaction out of pending (conditional UPDATE) on success', async () => {
+    setupSelectSequence([makeTransaction(), makeRequest(), makeStudent()]);
+    const whereSpy = vi.fn().mockResolvedValue(UPDATE_OK);
+    mockDb.update.mockReturnValue({ set: vi.fn().mockReturnValue({ where: whereSpy }) });
+
+    await service.handleCallback(makeSuccessCallback(), ctx);
+
+    const transactionWhere = whereSpy.mock.calls[0][0];
+    const params = collectParams(transactionWhere);
+    expect(params).toContain('txn-1');
+    expect(params).toContain('pending');
+  });
+
+  it('only moves a transaction out of pending (conditional UPDATE) on failure', async () => {
+    setupSelectReturning(makeTransaction());
+    const whereSpy = vi.fn().mockResolvedValue(UPDATE_OK);
+    mockDb.update.mockReturnValue({ set: vi.fn().mockReturnValue({ where: whereSpy }) });
+
+    await service.handleCallback(makeFailureCallback(), ctx);
+
+    const params = collectParams(whereSpy.mock.calls[0][0]);
+    expect(params).toContain('txn-1');
+    expect(params).toContain('pending');
+  });
+
+  it('does nothing further when a concurrent webhook wins the success update (0 rows changed)', async () => {
+    setupSelectSequence([makeTransaction(), makeRequest(), makeStudent()]);
+    mockDb.update.mockReturnValue({
+      set: vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue(UPDATE_NO_ROWS) }),
+    });
+
+    await service.handleCallback(makeSuccessCallback(), ctx);
+
+    expect(mockDb.update).toHaveBeenCalledTimes(1); // transaction attempt only; request is not touched
+    expect(queueEmail).not.toHaveBeenCalled();
+    expect(queueSMS).not.toHaveBeenCalled();
+    expect(auditLog).not.toHaveBeenCalled();
+  });
+
+  it('does nothing further when a concurrent webhook wins the failure update (0 rows changed)', async () => {
+    setupSelectReturning(makeTransaction());
+    mockDb.update.mockReturnValue({
+      set: vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue(UPDATE_NO_ROWS) }),
+    });
+
+    await service.handleCallback(makeFailureCallback(), ctx);
+
+    expect(mockDb.update).toHaveBeenCalledTimes(1);
+    expect(auditLog).not.toHaveBeenCalled();
+  });
+
+  it('fails loudly (so the provider retries) if the driver result has no change count', async () => {
+    setupSelectSequence([makeTransaction(), makeRequest(), makeStudent()]);
+    mockDb.update.mockReturnValue({
+      set: vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue(undefined) }),
+    });
+
+    await expect(service.handleCallback(makeSuccessCallback(), ctx)).rejects.toThrow(
+      'UNEXPECTED_D1_UPDATE_RESULT',
+    );
+    expect(queueEmail).not.toHaveBeenCalled();
+  });
+
+  it('settlePayout (Paystack path) is also ignored once the transaction is settled', async () => {
+    setupSelectReturning(makeTransaction({ status: 'completed' }));
+    setupUpdateOk();
+
+    await service.settlePayout('ws_CO_123456', { success: true, raw: {} }, ctx);
+    await service.settlePayout(
+      'ws_CO_123456',
+      { success: false, failureReason: 'late reversal', raw: {} },
+      ctx,
+    );
+
+    expectNothingHappened();
+  });
+});
+
+// ─── Phase 0: payment read access ─────────────────────────────────────────────
+
+describe('PaymentService - payment read access (Phase 0)', () => {
+  let service: PaymentService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    service = new PaymentService({} as D1Database, makeContext().env);
+  });
+
+  const owner = { userId: 'student-1', role: UserRole.STUDENT };
+  const otherStudent = { userId: 'student-2', role: UserRole.STUDENT };
+
+  it('lets a student read the payment for their own request (by id)', async () => {
+    setupSelectSequence([makeTransaction(), makeRequest({ studentId: 'student-1' })]);
+
+    const result = await service.getPaymentById('txn-1', owner);
+
+    expect(result.id).toBe('txn-1');
+  });
+
+  it('lets a student read the payment for their own request (by request id)', async () => {
+    setupSelectSequence([makeTransaction(), makeRequest({ studentId: 'student-1' })]);
+
+    const result = await service.getPaymentByRequestId('req-1', owner);
+
+    expect(result.requestId).toBe('req-1');
+  });
+
+  it("refuses another student's payment with TRANSACTION_NOT_FOUND (by id)", async () => {
+    setupSelectSequence([makeTransaction(), makeRequest({ studentId: 'student-1' })]);
+
+    await expect(service.getPaymentById('txn-1', otherStudent)).rejects.toThrow('TRANSACTION_NOT_FOUND');
+  });
+
+  it("refuses another student's payment with TRANSACTION_NOT_FOUND (by request id)", async () => {
+    setupSelectSequence([makeTransaction(), makeRequest({ studentId: 'student-1' })]);
+
+    await expect(service.getPaymentByRequestId('req-1', otherStudent)).rejects.toThrow(
+      'TRANSACTION_NOT_FOUND',
+    );
+  });
+
+  it('refuses a student when the request behind the payment cannot be found', async () => {
+    setupSelectSequence([makeTransaction(), null]);
+
+    await expect(service.getPaymentById('txn-1', owner)).rejects.toThrow('TRANSACTION_NOT_FOUND');
+  });
+
+  it('gives a non-owner the same error as a missing payment (existence is not revealed)', async () => {
+    setupSelectSequence([null]);
+    const missing = await service.getPaymentById('nope', otherStudent).catch((e: Error) => e.message);
+
+    setupSelectSequence([makeTransaction(), makeRequest({ studentId: 'student-1' })]);
+    const forbidden = await service.getPaymentById('txn-1', otherStudent).catch((e: Error) => e.message);
+
+    expect(forbidden).toBe(missing);
+  });
+
+  for (const role of [UserRole.ADMIN_LEVEL_1, UserRole.ADMIN_LEVEL_2, UserRole.SUPERADMIN]) {
+    it(`lets ${role} read any payment`, async () => {
+      setupSelectSequence([makeTransaction(), makeRequest({ studentId: 'someone-else' })]);
+
+      const result = await service.getPaymentById('txn-1', { userId: 'staff-1', role });
+
+      expect(result.id).toBe('txn-1');
+    });
+  }
+
+  it('refuses an unknown or missing role', async () => {
+    setupSelectSequence([makeTransaction(), makeRequest({ studentId: 'student-1' })]);
+    await expect(
+      service.getPaymentById('txn-1', { userId: 'student-1', role: 'AUDITOR' }),
+    ).rejects.toThrow('TRANSACTION_NOT_FOUND');
+
+    setupSelectSequence([makeTransaction(), makeRequest({ studentId: 'student-1' })]);
+    await expect(
+      service.getPaymentByRequestId('req-1', { userId: 'student-1', role: undefined as any }),
+    ).rejects.toThrow('TRANSACTION_NOT_FOUND');
   });
 });
