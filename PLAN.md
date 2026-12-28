@@ -6,19 +6,52 @@ Stabilize the orphanage tracking system as a coherent production application by 
 
 The current system is deployed, but it still contains contract drift, provider-specific legacy naming, stale tests/docs, and incomplete operational verification. This plan converts the project from "working in parts" to "operationally reliable".
 
-## Current State Summary
+## Current State Summary (updated 2026-12-28)
 
-- Frontend is live on Vercel.
-- Backend is live on Cloudflare Workers.
+- Frontend is live on Vercel. Backend is live on Cloudflare Workers.
 - Production auth, CORS, and seeded dashboard access are working.
 - Email provider is Resend.
-- Payment provider runtime has been switched to IntaSend.
+- Payment provider decision: **Paystack only**. IntaSend is legacy. Its webhook and past records stay until no IntaSend payments are pending, then removal is proposed.
+- Phase 0 (payment safety) is merged to `main` but NOT deployed. The latest Worker deployment is 2026-12-10. Frontend deployment is unverified.
+- Known gap: the provider default in `workers/services/providers/types.ts` is still IntaSend.
+- Work follows `PHASES.md` (Prep, then phases 1 to 5), one phase at a time. Rules are in `.kiro/steering/payments-and-deployment.md`.
 - Cloudflare infrastructure exists for Workers, D1, KV, R2, and Queues.
 - `SUPERADMIN` exists in the live schema and application code.
 - Public registration is beneficiary-only and login now routes users to the correct dashboard automatically.
 - Core app flows exist, but there is still technical drift across code, docs, and tests.
 
 ## Workstreams
+
+### Allowance Rules and Phases
+
+Full rules: `.kiro/steering/payments-and-deployment.md`. Phase order: `PHASES.md`.
+
+Rules (enforced by the server):
+- Only students registered AND approved by the one admin can request or receive money.
+- Upkeep: KSh 6,000 a month, one withdrawal, window 6th to 13th (Africa/Nairobi), admin can change it. Unused money carries over. No admin approval; paid automatically after the student's request once funded. The organisation pays transfer fees.
+- Medical/emergency: admin approval, up to KSh 4,000 a month (more needs separate approval), receipt within 7 days.
+- Fees: admin approval, paid to the student, receipt required before the next fee payment.
+- One active allowance per student. Admin can pause with a reason.
+- Atomic balance check, unique payout reference, verified and de-duplicated webhooks. A timeout stays processing; never blindly resend.
+- Student count is not hard-coded (31 today).
+
+Phases (one at a time, each ends with a report and a stop):
+- Prep: verify Phase 0 deployment (read-only), save rules to PLAN.md and steering. **Done in this branch.**
+- 1: allowances, ledger, account approval, PIN, audit log. Check the live schema read-only before migrations.
+- 2: Paystack TEST mode, local only (mock default; reject non `sk_test_` keys). Test double taps, repeated webhooks, timeout, low balance, reversal.
+- 3: medical and fee approvals, private receipts, monthly export.
+- 4: student and admin screens, installable PWA. Never cache balances or queue requests offline.
+- 5: live pilot with 5 students, only after Paystack and the director approve.
+
+### IntaSend Inventory (Prep, 2026-12-28)
+
+155 matches in 28 files. Kept until removal is approved.
+- Backend: `workers/services/paymentService.ts`, `handlers/donations.ts`, `handlers/payments.ts` (old webhook), `services/providers/{intasend,index,types}.ts`, `utils/webhookAuth.ts`.
+- Config: `workers/wrangler.toml` (callback URLs, commented secret names), `workers/.env.example`, `workers/api/index.ts` and `workers/db/client.ts` (env types).
+- Database: `workers/db/schema.ts` (`intasend_tracking_id`), `db/migrations/0002_donations_table.sql`.
+- Screens: `frontend/components/admin/PaymentInitiationModal.tsx`, `frontend/app/(dashboard)/admin/requests/[id]/page.tsx`, `frontend/lib/api/payments.ts`.
+- Docs: `README.md`, `DEPLOYMENT.md`, `docs/user-guide-admin-level1.md`, `docs/user-guide-student.md`, this file.
+- Tests: `paymentService.test.ts`, `providers/paystack.test.ts` (asserts the IntaSend default), `e2e/flows.test.ts`, `e2e/payments.local-d1.test.ts`.
 
 ### 0. Product and Access Model Redesign
 
@@ -50,15 +83,15 @@ Tasks:
 - Replace legacy `mpesa*` naming in backend return types, DTOs, and UI state.
 - Decide on final naming strategy:
   - provider-neutral, e.g. `providerTransactionId`, `providerReference`
-  - or IntaSend-specific, e.g. `intasendTrackingId`
-- Review webhook handling against actual IntaSend payloads and status transitions.
+  - (Paystack is the only provider going forward, but provider-neutral names avoid another migration.)
+- Review webhook handling against actual Paystack payloads and status transitions.
 - Normalize payment lifecycle states:
   - `pending`
   - `processing`
   - `completed`
   - `failed`
   - `under_review` if needed
-- Update notification copy to match IntaSend language.
+- Update notification copy to match Paystack language.
 
 Deliverable:
 - Clean payment API contract and payment-state model used consistently across backend and frontend.
@@ -127,7 +160,7 @@ Tasks:
   - program/about content
   - trust and accountability messaging
 - Decide where donations are processed:
-  - IntaSend collection flow
+  - Paystack hosted checkout
   - hosted donation page
   - external processor link
 - Ensure the public site has a coherent visual direction and not just utility copy.
@@ -177,7 +210,7 @@ Tasks:
   - Vercel frontend
   - Cloudflare backend
   - Resend
-  - IntaSend
+  - Paystack
 - Update admin and student user guides for actual payout behavior.
 - Remove stale M-Pesa and SendGrid instructions from operator-facing docs.
 - Produce a canonical production setup checklist.
@@ -256,14 +289,14 @@ These should happen first:
 2. Remove public role self-selection from registration.
 3. Define the donor / well-wisher journey from the public homepage.
 4. Normalize payment naming and webhook assumptions.
-5. Verify that live IntaSend payout initiation works with actual credentials.
+5. Verify Paystack in TEST mode, local only (no live credentials, no real money).
 6. Audit remaining runtime contract mismatches.
 
 ## Definition of Done
 
 The system should be considered stabilized when all of the following are true:
 
-- Payment integration is internally consistent and verified against IntaSend behavior.
+- Payment integration is internally consistent and verified against Paystack behavior.
 - Role and permission model is explicit and enforced.
 - Registration and user creation flows match the intended governance model.
 - Each role sees only the dashboard actions it should see.
