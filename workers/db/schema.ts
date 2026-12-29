@@ -19,6 +19,11 @@ export const users = sqliteTable('users', {
   updatedAt: integer('updated_at', { mode: 'timestamp' }).default(sql`CURRENT_TIMESTAMP`).notNull(),
   lastLoginAt: integer('last_login_at', { mode: 'timestamp' }),
   approvedById: text('approved_by_id').references((): SQLiteColumn => users.id),
+  approvedAt: integer('approved_at', { mode: 'timestamp' }),
+  pinHash: text('pin_hash'),
+  pinSetAt: integer('pin_set_at', { mode: 'timestamp' }),
+  pinFailedAttempts: integer('pin_failed_attempts').default(0).notNull(),
+  pinLockedUntil: integer('pin_locked_until', { mode: 'timestamp' }),
 }, (table) => ({
   emailIdx: index('users_email_idx').on(table.email),
   phoneIdx: index('users_phone_idx').on(table.phone),
@@ -129,7 +134,10 @@ export const auditLogs = sqliteTable('audit_logs', {
            'USER_UPDATED', 'REQUEST_CREATED', 'REQUEST_STATUS_CHANGED', 
            'DOCUMENT_UPLOADED', 'DOCUMENT_ACCESSED', 'PAYMENT_INITIATED', 
            'PAYMENT_COMPLETED', 'PAYMENT_FAILED', 'DISPUTE_RAISED', 'DISPUTE_RESOLVED',
-           'COMMENT_ADDED', 'REPORT_GENERATED']
+           'COMMENT_ADDED', 'REPORT_GENERATED',
+           'PIN_SET', 'PIN_CHANGED', 'PIN_RESET', 'PIN_FAILED', 'PIN_LOCKED',
+           'ALLOWANCE_CREATED', 'ALLOWANCE_PAUSED', 'ALLOWANCE_RESUMED',
+           'ALLOWANCE_SETTINGS_CHANGED', 'WITHDRAWAL_REQUESTED', 'WITHDRAWAL_DENIED']
   }).notNull(),
   resourceType: text('resource_type').notNull(),
   resourceId: text('resource_id'),

@@ -45,3 +45,5 @@ coverage/
 # Misc
 *.pem
 .vercel
+.env*
+!.env*.example

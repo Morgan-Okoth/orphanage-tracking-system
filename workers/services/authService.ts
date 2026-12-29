@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import { users } from '../db/schema';
 import { UserRole, AccountStatus, JWTPayload } from '../types';
 import { getDb } from '../db/client';
+import { toPublicUser } from '../utils/userSanitize';
 
 const BCRYPT_ROUNDS = 12;
 const ACCESS_TOKEN_EXPIRY = '1h'; // 1 hour
@@ -235,7 +236,7 @@ export class AuthService {
     const tokens = await this.generateTokens(user.id, user.email, user.role as UserRole);
 
     // Return user data (without password hash)
-    const { passwordHash, ...userWithoutPassword } = user;
+    const userWithoutPassword = toPublicUser(user);
 
     return {
       user: userWithoutPassword,

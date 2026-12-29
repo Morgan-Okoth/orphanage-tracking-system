@@ -2,6 +2,7 @@ import { eq, and, or, desc } from 'drizzle-orm';
 import { users } from '../db/schema';
 import { UserRole, AccountStatus, AuditAction } from '../types';
 import { getDb } from '../db/client';
+import { toPublicUser } from '../utils/userSanitize';
 import { auditLog } from './auditService';
 import { Context } from 'hono';
 import bcrypt from 'bcryptjs';
@@ -77,7 +78,7 @@ export class UserService {
       .all();
 
     // Remove password hashes from response
-    const sanitizedUsers = paginatedUsers.map(({ passwordHash, ...user }) => user);
+    const sanitizedUsers = paginatedUsers.map((user) => toPublicUser(user));
 
     return {
       items: sanitizedUsers,
@@ -109,8 +110,7 @@ export class UserService {
     }
 
     // Remove password hash
-    const { passwordHash, ...sanitizedUser } = user;
-    return sanitizedUser;
+    return toPublicUser(user);
   }
 
   /**
@@ -127,7 +127,7 @@ export class UserService {
       .all();
 
     // Remove password hashes
-    return pendingUsers.map(({ passwordHash, ...user }) => user);
+    return pendingUsers.map((user) => toPublicUser(user));
   }
 
   /**
@@ -308,6 +308,7 @@ export class UserService {
       .set({
         accountStatus: AccountStatus.ACTIVE,
         approvedById,
+        approvedAt: new Date(),
         updatedAt: new Date(),
       })
       .where(eq(users.id, userId));
