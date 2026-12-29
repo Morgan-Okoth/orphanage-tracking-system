@@ -12,7 +12,7 @@ The current system is deployed, but it still contains contract drift, provider-s
 - Production auth, CORS, and seeded dashboard access are working.
 - Email provider is Resend.
 - Payment provider decision: **Paystack only**. IntaSend is legacy. Its webhook and past records stay until no IntaSend payments are pending, then removal is proposed.
-- Phase 0 (payment safety) is merged to `main` but NOT deployed. The latest Worker deployment is 2026-12-10. Frontend deployment is unverified.
+- Phase 0 (payment safety) is merged to `main`. The Worker was deployed manually on 2026-12-28 and CI then passed. The frontend project `orphanage-tracking-frontend` has NOT been updated.
 - Known gap: the provider default in `workers/services/providers/types.ts` is still IntaSend.
 - Work follows `PHASES.md` (Prep, then phases 1 to 5), one phase at a time. Rules are in `.kiro/steering/payments-and-deployment.md`.
 - Cloudflare infrastructure exists for Workers, D1, KV, R2, and Queues.
@@ -36,12 +36,34 @@ Rules (enforced by the server):
 - Student count is not hard-coded (31 today).
 
 Phases (one at a time, each ends with a report and a stop):
-- Prep: verify Phase 0 deployment (read-only), save rules to PLAN.md and steering. **Done in this branch.**
-- 1: allowances, ledger, account approval, PIN, audit log. Check the live schema read-only before migrations.
+- Prep: verify Phase 0 deployment (read-only), save rules to PLAN.md and steering. **Done.**
+- 1: allowances, ledger, account approval, PIN, audit log. **Built and tested locally on branch `phase-1-allowances`. Not merged, not deployed, migrations not applied to the live database.** See "Phase 1 status" below.
 - 2: Paystack TEST mode, local only (mock default; reject non `sk_test_` keys). Test double taps, repeated webhooks, timeout, low balance, reversal.
 - 3: medical and fee approvals, private receipts, monthly export.
 - 4: student and admin screens, installable PWA. Never cache balances or queue requests offline.
 - 5: live pilot with 5 students, only after Paystack and the director approve.
+
+### Phase 1 status (2026-12-29, branch `phase-1-allowances`)
+
+Confirmed rule: a student takes the whole available balance, carry-over included, in one withdrawal per month.
+
+Built (backend only, no provider calls, no payouts):
+- Migration `0004_allowances_ledger_pin.sql` (additive). New `users` columns: `approved_at`, PIN fields, payout number fields. New tables: `allowance_settings`, `allowances` (one live per student), `allowance_withdrawals` (one per month, unique `payout_reference`), `ledger_entries` (append-only by trigger). Money is integer cents.
+- Migration `0005_audit_logs_actions.sql` rebuilds `audit_logs` to widen the action list. The old list rejected actions the code already writes (`USER_REJECTED`, `USER_UPDATED`, `USER_REACTIVATED`, `DISPUTE_*`), and those audit rows were silently lost.
+- Monthly accrual (daily cron, idempotent, Nairobi months). A month that starts while an allowance is paused is not credited.
+- Withdrawal: 6th to 13th (Africa/Nairobi, admin-editable), PIN, ACTIVE and explicitly approved students, admin-verified payout number. The balance check, withdrawal, ledger debit and audit row commit in one D1 batch. Withdrawals are recorded as `QUEUED` for Phase 2.
+- PIN: 4 digits, PBKDF2. Set needs the password; change needs the current PIN; the admin can reset. Locks for 30 minutes after 5 wrong tries.
+- Admin: pause (with a reason) and resume, monthly amount and window, payout number verify and unverify, PIN reset, and confirm-approval for existing students.
+- API under `/api/v1/allowances` plus `POST /api/v1/users/:id/confirm-approval`. Admin is `ADMIN_LEVEL_1` or `SUPERADMIN`.
+
+Existing students are not approved automatically. Every student who existed before 0004 has `approved_at` NULL and cannot get an allowance. The admin re-approves each one with `POST /api/v1/users/:id/confirm-approval`, which is audited and works only for ACTIVE students. New approvals (`/approve`) and admin-created students set `approved_at` themselves.
+
+Before deploying Phase 1:
+1. Read the live schema (read-only) and compare it with 0001-0003. Not done yet.
+2. Back up D1 (Time Travel bookmark or export). 0005 drops and recreates `audit_logs`.
+3. Record the `audit_logs` row count, apply 0004 then 0005, and check the count is unchanged.
+4. Deploy the Worker. Phase 1 has no screens, so the admin uses the API until Phase 4.
+5. The admin confirms each student, verifies payout numbers and creates allowances.
 
 ### IntaSend Inventory (Prep, 2026-12-28)
 
