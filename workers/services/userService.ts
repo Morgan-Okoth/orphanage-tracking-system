@@ -180,6 +180,7 @@ export class UserService {
       isEmailVerified: false,
       isPhoneVerified: false,
       approvedById: createdById,
+      approvedAt: new Date(),
     });
 
     // Log audit event
@@ -274,6 +275,42 @@ export class UserService {
     const updatedUser = await this.getUserById(db, userId);
 
     return updatedUser;
+  }
+
+  /**
+   * Explicit money approval for a student who is already ACTIVE but has no approved_at
+   * (accounts that existed before Phase 1). Nothing is approved automatically.
+   */
+  async confirmApproval(db: D1Database, userId: string, adminId: string, c: Context) {
+    const now = Math.floor(Date.now() / 1000);
+    const [update] = await db.batch([
+      db
+        .prepare(
+          `UPDATE users SET approved_at = ?, approved_by_id = ?, updated_at = ?
+           WHERE id = ? AND role = 'STUDENT' AND account_status = 'ACTIVE' AND approved_at IS NULL`
+        )
+        .bind(now, adminId, now, userId),
+      db
+        .prepare(
+          `INSERT INTO audit_logs (id, user_id, action, resource_type, resource_id, metadata, ip_address, user_agent, timestamp)
+           SELECT ?, ?, 'USER_APPROVED', 'User', ?, '{"confirmation":true}', ?, ?, ? WHERE changes() = 1`
+        )
+        .bind(
+          randomUUID(),
+          adminId,
+          userId,
+          c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || 'unknown',
+          c.req.header('user-agent') || 'unknown',
+          now
+        ),
+    ]);
+    if (update.meta.changes !== 1) {
+      const user = await this.getUserById(db, userId); // throws USER_NOT_FOUND
+      if (user.role !== UserRole.STUDENT) throw new Error('NOT_A_STUDENT');
+      if (user.accountStatus !== AccountStatus.ACTIVE) throw new Error('USER_NOT_ACTIVE');
+      throw new Error('ALREADY_APPROVED');
+    }
+    return this.getUserById(db, userId);
   }
 
   /**

@@ -9,6 +9,7 @@ import emailQueueHandler from '../queues/emailQueue';
 import smsQueueHandler from '../queues/smsQueue';
 import { BackupService } from '../services/backupService';
 import { ArchivalService } from '../services/archivalService';
+import { AllowanceService } from '../services/allowanceService';
 
 // Environment bindings interface
 export interface Env {
@@ -114,6 +115,14 @@ export default {
       console.log(`[ARCHIVAL] Archived ${archivalResult.archivedCount} requests`);
     } catch (error) {
       console.error('[ARCHIVAL] Failed:', error);
+    }
+
+    // Monthly upkeep credits. Idempotent, so running daily credits each month once.
+    try {
+      const accrual = await new AllowanceService(env.DB).accrueAll();
+      console.log(`[ACCRUAL] ${accrual.allowances} active allowances, ${accrual.monthsCredited} months credited`);
+    } catch (error) {
+      console.error('[ACCRUAL] Failed:', error);
     }
   },
 

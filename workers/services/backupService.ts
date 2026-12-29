@@ -59,6 +59,11 @@ const TABLES = [
   'status_changes',
   'document_access',
   'public_statistics',
+  'donations',
+  'allowance_settings',
+  'allowances',
+  'allowance_withdrawals',
+  'ledger_entries',
 ] as const;
 
 const DAILY_RETENTION_DAYS = 30;

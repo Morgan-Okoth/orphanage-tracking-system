@@ -9,8 +9,12 @@ ALTER TABLE users ADD COLUMN pin_hash TEXT;
 ALTER TABLE users ADD COLUMN pin_set_at INTEGER;
 ALTER TABLE users ADD COLUMN pin_failed_attempts INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN pin_locked_until INTEGER;
+ALTER TABLE users ADD COLUMN payout_phone TEXT;
+ALTER TABLE users ADD COLUMN payout_phone_verified_at INTEGER;
+ALTER TABLE users ADD COLUMN payout_phone_verified_by_id TEXT REFERENCES users(id);
 
-UPDATE users SET approved_at = updated_at WHERE approved_by_id IS NOT NULL AND approved_at IS NULL;
+-- No backfill of approved_at: existing students are NOT treated as approved for money.
+-- The admin confirms each one explicitly (POST /api/v1/users/:id/confirm-approval).
 
 CREATE TABLE IF NOT EXISTS allowance_settings (
   key TEXT PRIMARY KEY,
@@ -48,6 +52,7 @@ CREATE TABLE IF NOT EXISTS allowance_withdrawals (
   student_id TEXT NOT NULL REFERENCES users(id),
   period TEXT NOT NULL,
   amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  payout_phone TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'QUEUED' CHECK (status IN ('QUEUED', 'PROCESSING', 'PAID', 'FAILED', 'CANCELLED')),
   payout_reference TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
