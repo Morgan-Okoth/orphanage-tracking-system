@@ -146,8 +146,8 @@ describe('withdrawal', () => {
     const results = await Promise.all(
       Array.from({ length: 20 }, () => code(svc.requestWithdrawal('s1', PIN, META, nairobi(2027, 2, 8))))
     );
+    expect(results.filter((r) => r !== 'OK' && r !== 'ALREADY_WITHDRAWN')).toEqual([]);
     expect(results.filter((r) => r === 'OK')).toHaveLength(1);
-    expect(results.every((r) => r === 'OK' || r === 'ALREADY_WITHDRAWN')).toBe(true);
     expect(await count('SELECT COUNT(*) n FROM allowance_withdrawals')).toBe(1);
     expect(await count("SELECT COUNT(*) n FROM ledger_entries WHERE entry_type = 'WITHDRAWAL_DEBIT'")).toBe(1);
     expect(await svc.getBalanceCents(a.id)).toBe(0);
