@@ -12,6 +12,7 @@ import reportHandlers from '../handlers/reports';
 import archivalHandlers from '../handlers/archival';
 import donationHandlers from '../handlers/donations';
 import { handlePaystackWebhook } from '../handlers/paystackWebhook';
+import allowanceRoutes, { confirmApproval } from '../handlers/allowances';
 import { authMiddleware, requireRole, requirePermission } from './middleware/auth';
 import { UserRole } from '../types';
 
@@ -70,6 +71,13 @@ router.post(
   authMiddleware(),
   requirePermission('user:approve'),
   userHandlers.approveUser
+);
+
+router.post(
+  '/api/v1/users/:id/confirm-approval',
+  authMiddleware(),
+  requireRole(UserRole.ADMIN_LEVEL_1, UserRole.SUPERADMIN),
+  confirmApproval
 );
 
 router.post(
@@ -303,3 +311,6 @@ router.route('/api/v1/reports', reportHandlers);
 
 // Donation routes (public)
 router.route('/api/v1/donations', donationHandlers);
+
+// Upkeep allowances, PIN and payout number (Phase 1; no provider calls)
+router.route('/api/v1/allowances', allowanceRoutes);
