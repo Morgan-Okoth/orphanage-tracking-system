@@ -42,7 +42,7 @@ export function corsMiddleware() {
       c.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       c.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
       c.header('Access-Control-Max-Age', '600');
-      return c.text('', 204);
+      return c.body(null, 204);
     }
 
     // Set CORS headers for allowed origins

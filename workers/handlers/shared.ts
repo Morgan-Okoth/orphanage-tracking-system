@@ -34,6 +34,8 @@ const LEGACY_USER_ERRORS: Record<string, [string, 400 | 404 | 409]> = {
 /** Wrap a handler: DomainError -> its status and code; anything else -> 500 without details. */
 export function handle(fn: (c: Context) => Promise<unknown>, successStatus: 200 | 201 = 200) {
   return async (c: Context) => {
+    // Balances and payout states must never be cached by a browser, proxy or service worker.
+    c.header('Cache-Control', 'no-store');
     try {
       const data = await fn(c);
       return c.json({ success: true, data }, successStatus);

@@ -8,6 +8,7 @@
     "deploy": "wrangler deploy",
     "test": "vitest --run",
     "demo": "node scripts/demo.mjs",
+    "demo:check": "node scripts/demoCheck.mjs",
     "test:watch": "vitest",
     "db:generate": "drizzle-kit generate:sqlite",
     "db:migrate": "wrangler d1 migrations apply financial-transparency-db",

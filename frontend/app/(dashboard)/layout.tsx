@@ -30,6 +30,8 @@ import HistoryIcon from '@mui/icons-material/History';
 import PendingActionsIcon from '@mui/icons-material/PendingActions';
 import ShieldIcon from '@mui/icons-material/Shield';
 import VolunteerActivismIcon from '@mui/icons-material/VolunteerActivism';
+import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
+import PaymentsIcon from '@mui/icons-material/Payments';
 import Link from 'next/link';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { UserRole } from '../../lib/types/user';
@@ -48,12 +50,15 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const { user, logout } = useAuth();
 
   const studentLinks: NavLink[] = [
+    { href: '/student/upkeep', label: 'My Upkeep', icon: <AccountBalanceWalletIcon /> },
     { href: '/student', label: 'Dashboard', icon: <DashboardIcon /> },
     { href: '/student/requests/new', label: 'New Request', icon: <AddCircleOutlineIcon /> },
   ];
 
   const adminLinks: NavLink[] = [
     { href: '/admin', label: 'Dashboard', icon: <DashboardIcon /> },
+    { href: '/admin/allowances', label: 'Allowances', icon: <AccountBalanceWalletIcon /> },
+    { href: '/admin/payouts', label: 'Payouts', icon: <PaymentsIcon /> },
     { href: '/admin/requests', label: 'All Requests', icon: <AssignmentIcon /> },
     { href: '/admin/users', label: 'Users', icon: <PeopleIcon /> },
     { href: '/admin/users/pending', label: 'Pending Approvals', icon: <PendingActionsIcon /> },
@@ -69,6 +74,8 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
 
   const superadminLinks: NavLink[] = [
     { href: '/superadmin', label: 'Overview', icon: <ShieldIcon /> },
+    { href: '/admin/allowances', label: 'Allowances', icon: <AccountBalanceWalletIcon /> },
+    { href: '/admin/payouts', label: 'Payouts', icon: <PaymentsIcon /> },
     { href: '/admin/requests', label: 'Operations Queue', icon: <AssignmentIcon /> },
     { href: '/admin/users', label: 'User Governance', icon: <PeopleIcon /> },
     { href: '/admin/users/pending', label: 'Pending Approvals', icon: <PendingActionsIcon /> },

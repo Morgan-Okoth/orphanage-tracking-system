@@ -1,4 +1,5 @@
 import { Context, Next } from 'hono';
+import { isLocalDemo, type RuntimeEnv } from '../../utils/runtime';
 
 /**
  * Rate limiting configuration
@@ -48,6 +49,13 @@ export function rateLimitMiddleware() {
 
     // If KV is not available (e.g., in tests), skip rate limiting
     if (!kv) {
+      await next();
+      return;
+    }
+
+    // The local demo is one person clicking through many accounts from 127.0.0.1;
+    // the per-IP public limit (100 / 15 min) would log them out mid-demo.
+    if (isLocalDemo(c.env as RuntimeEnv, c.req.url)) {
       await next();
       return;
     }

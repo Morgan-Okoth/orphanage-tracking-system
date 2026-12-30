@@ -28,7 +28,8 @@ async function request<T>(
     ...(options.headers as Record<string, string>),
   };
 
-  const res = await fetch(url, { ...options, headers });
+  // API data (balances, statuses) is never stored by the browser HTTP cache.
+  const res = await fetch(url, { ...options, headers, cache: 'no-store' });
   const json = await res.json();
 
   if (!res.ok) {

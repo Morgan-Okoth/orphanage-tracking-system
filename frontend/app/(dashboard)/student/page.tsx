@@ -12,14 +12,19 @@ export default function StudentDashboard() {
         <Typography variant="h5" fontWeight={700}>
           My Requests
         </Typography>
-        <Button
-          variant="contained"
-          startIcon={<AddIcon />}
-          component={Link}
-          href="/student/requests/new"
-        >
-          New Request
-        </Button>
+        <Stack direction="row" spacing={1}>
+          <Button variant="outlined" component={Link} href="/student/upkeep">
+            My Upkeep
+          </Button>
+          <Button
+            variant="contained"
+            startIcon={<AddIcon />}
+            component={Link}
+            href="/student/requests/new"
+          >
+            New Request
+          </Button>
+        </Stack>
       </Stack>
       <RequestList />
     </Box>

@@ -4,6 +4,7 @@ import ThemeRegistry from '../components/ThemeRegistry';
 import QueryProvider from '../components/QueryProvider';
 import { AuthProvider } from '../lib/contexts/AuthContext';
 import ServiceWorkerRegistrar from '../components/ServiceWorkerRegistrar';
+import { SimulatedBanner } from '../components/demo/Simulated';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,6 +44,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <QueryProvider>
             <AuthProvider>
               <ServiceWorkerRegistrar />
+              <SimulatedBanner />
               {children}
             </AuthProvider>
           </QueryProvider>
