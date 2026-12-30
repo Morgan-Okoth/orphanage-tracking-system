@@ -1,0 +1,52 @@
+# LOCAL DEMO ONLY. Used by `npm run demo` (scripts/demo.mjs). Never deploy this file.
+#
+# - DEMO_MODE = "local" turns on the mock payout provider, the demo clock and /api/v1/demo/*.
+#   The code also requires a localhost request and refuses if ENVIRONMENT is "production"
+#   or a live Paystack key is present (see utils/runtime.ts).
+# - No account_id, workers_dev = false and made-up binding ids: a deploy from this file
+#   has no account, no URL and no real database to bind to.
+# - Secrets are not stored here. scripts/demo.mjs passes a random JWT_SECRET per run.
+
+name = "fts-local-demo"
+main = "api/index.ts"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+
+[vars]
+ENVIRONMENT = "demo"
+DEMO_MODE = "local"
+PAYOUT_PROVIDER = "mock"
+FRONTEND_URL = "http://localhost:3000"
+JWT_EXPIRY = "3600"
+REFRESH_TOKEN_EXPIRY = "604800"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "fts-demo-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[[r2_buckets]]
+binding = "DOCUMENTS_BUCKET"
+bucket_name = "fts-demo-documents"
+
+[[r2_buckets]]
+binding = "BACKUPS_BUCKET"
+bucket_name = "fts-demo-backups"
+
+[[kv_namespaces]]
+binding = "CACHE"
+id = "00000000000000000000000000000001"
+
+[[kv_namespaces]]
+binding = "SESSIONS"
+id = "00000000000000000000000000000002"
+
+# Producers only: notifications are queued locally and never sent (no consumer, no email/SMS calls).
+[[queues.producers]]
+binding = "EMAIL_QUEUE"
+queue = "fts-demo-email"
+
+[[queues.producers]]
+binding = "SMS_QUEUE"
+queue = "fts-demo-sms"

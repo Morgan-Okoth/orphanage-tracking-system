@@ -3,6 +3,7 @@ import { DomainError, RequestMeta } from '../utils/domainError';
 import { isInWindow, nairobiPeriod, periodsBetween, nextPeriod, previousPeriod } from '../utils/nairobiTime';
 import { auditBestEffort, auditStatement } from './auditService';
 import { PinService } from './pinService';
+import { PayoutService } from './payoutService';
 
 /**
  * Upkeep allowances, money is integer cents (KSh x 100).
@@ -328,6 +329,33 @@ export class AllowanceService {
     return rows.results ?? [];
   }
 
+  /** All students with what the admin needs to act on: approval, PIN, payout number, allowance, balance. */
+  async listStudents(now = new Date()) {
+    const rows = await this.db
+      .prepare(
+        `SELECT u.id, u.first_name, u.last_name, u.email, u.account_status,
+                u.approved_at, u.payout_phone, u.payout_phone_verified_at,
+                (u.pin_hash IS NOT NULL) AS pin_set,
+                (u.pin_locked_until IS NOT NULL AND u.pin_locked_until > ?) AS pin_locked,
+                a.id AS allowance_id, a.status AS allowance_status, a.pause_reason,
+                (SELECT ${BALANCE_SQL} FROM ledger_entries l WHERE l.allowance_id = a.id) AS balance_cents
+         FROM users u
+         LEFT JOIN allowances a ON a.student_id = u.id AND a.status IN ('ACTIVE', 'PAUSED')
+         WHERE u.role = 'STUDENT'
+         ORDER BY u.last_name, u.first_name`
+      )
+      .bind(nowSec(now))
+      .all<Record<string, unknown>>();
+    return (rows.results ?? []).map((r) => ({
+      ...r,
+      approved: r.account_status === 'ACTIVE' && !!r.approved_at,
+      payout_verified: !!r.payout_phone && !!r.payout_phone_verified_at,
+      pin_set: !!r.pin_set,
+      pin_locked: !!r.pin_locked,
+      balance_cents: r.allowance_id ? Number(r.balance_cents ?? 0) : null,
+    }));
+  }
+
   /** What the student sees. Runs accrual first (idempotent) so the balance is current. */
   async getStudentSummary(studentId: string, now = new Date()) {
     const student = await this.loadStudent(studentId);
@@ -413,6 +441,7 @@ export class AllowanceService {
     await this.accrue(allowance!.id, now);
 
     const id = crypto.randomUUID();
+    const payoutId = crypto.randomUUID();
     const payoutReference = `upk-${id}`; // generated once; a retry must reuse it, never mint a new one
     const t = nowSec(now);
 
@@ -449,6 +478,8 @@ export class AllowanceService {
              FROM allowance_withdrawals WHERE id = ?`
           )
           .bind(crypto.randomUUID(), meta.ipAddress, meta.userAgent, t, id),
+        // Queued for payout in the same transaction. No admin approval for upkeep.
+        PayoutService.queueForWithdrawal(this.db, payoutId, id, t),
       ]);
     } catch (error) {
       if (String(error).includes('UNIQUE')) {
@@ -469,10 +500,28 @@ export class AllowanceService {
 
     return this.db
       .prepare(
-        'SELECT id, period, amount_cents, status, payout_reference, payout_phone, created_at FROM allowance_withdrawals WHERE id = ?'
+        `SELECT w.id, w.period, w.amount_cents, w.status, w.payout_reference, w.payout_phone, w.created_at,
+                p.id AS payout_id, p.status AS payout_status
+         FROM allowance_withdrawals w LEFT JOIN payouts p ON p.kind = 'UPKEEP' AND p.source_id = w.id
+         WHERE w.id = ?`
       )
       .bind(id)
-      .first();
+      .first<{ id: string; payout_id: string; amount_cents: number; status: string; period: string }>();
+  }
+
+  /** Withdrawal history with payout state, newest first. */
+  async listWithdrawals(studentId: string) {
+    const rows = await this.db
+      .prepare(
+        `SELECT w.id, w.period, w.amount_cents, w.status, w.payout_reference, w.created_at, w.updated_at,
+                p.status AS payout_status, p.simulated, p.paid_at, p.last_error
+         FROM allowance_withdrawals w
+         LEFT JOIN payouts p ON p.kind = 'UPKEEP' AND p.source_id = w.id
+         WHERE w.student_id = ? ORDER BY w.created_at DESC, w.rowid DESC`
+      )
+      .bind(studentId)
+      .all();
+    return rows.results ?? [];
   }
 
   // ─── Payout number ─────────────────────────────────────────────────────────

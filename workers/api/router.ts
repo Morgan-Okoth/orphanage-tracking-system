@@ -13,6 +13,7 @@ import archivalHandlers from '../handlers/archival';
 import donationHandlers from '../handlers/donations';
 import { handlePaystackWebhook } from '../handlers/paystackWebhook';
 import allowanceRoutes, { confirmApproval } from '../handlers/allowances';
+import { payoutRoutes, demoRoutes } from '../handlers/payouts';
 import { authMiddleware, requireRole, requirePermission } from './middleware/auth';
 import { UserRole } from '../types';
 
@@ -314,3 +315,7 @@ router.route('/api/v1/donations', donationHandlers);
 
 // Upkeep allowances, PIN and payout number (Phase 1; no provider calls)
 router.route('/api/v1/allowances', allowanceRoutes);
+
+// Payout queue and funding (admin). Local demo controls (404 outside the local demo).
+router.route('/api/v1/payouts', payoutRoutes);
+router.route('/api/v1/demo', demoRoutes);

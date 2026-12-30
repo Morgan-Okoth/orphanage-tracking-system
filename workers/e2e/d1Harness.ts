@@ -14,6 +14,7 @@ export const ALL_MIGRATIONS = [
   '0003_add_superadmin_role.sql',
   '0004_allowances_ledger_pin.sql',
   '0005_audit_logs_actions.sql',
+  '0006_payouts_support.sql',
 ];
 
 /** Split a migration file into statements, keeping CREATE TRIGGER ... END; blocks whole. */
@@ -41,11 +42,11 @@ export async function applyMigrationFile(db: D1Database, file: string) {
   }
 }
 
-export async function startD1(name: string, migrations = ALL_MIGRATIONS) {
+export async function startD1(name: string, migrations = ALL_MIGRATIONS, extraDatabases: string[] = []) {
   const mf = new Miniflare({
     modules: true,
     script: 'export default { fetch() { return new Response("ok"); } }',
-    d1Databases: { DB: name },
+    d1Databases: { DB: name, ...Object.fromEntries(extraDatabases.map((d) => [d, `${name}-${d.toLowerCase()}`])) },
   });
   const db = (await mf.getD1Database('DB')) as unknown as D1Database;
   for (const file of migrations) await applyMigrationFile(db, file);
@@ -92,6 +93,7 @@ export async function resetAll(db: D1Database) {
   // ledger_entries is append-only by trigger; drop and recreate the triggers around the wipe.
   await db.prepare('DROP TRIGGER IF EXISTS ledger_entries_no_delete').run();
   for (const t of [
+    'support_documents', 'support_requests', 'payouts',
     'ledger_entries', 'allowance_withdrawals', 'allowances', 'allowance_settings',
     'notifications', 'audit_logs', 'status_changes', 'comments', 'document_access', 'documents',
     'transactions', 'requests', 'donations', 'public_statistics', 'users',
@@ -115,3 +117,18 @@ export function nairobi(y: number, m: number, d: number, hh = 12, mm = 0, ss = 0
 }
 
 export const META = { ipAddress: '127.0.0.1', userAgent: 'vitest' };
+
+/** Create (or reset) the demo-only mock provider tables with the given float. */
+export async function installMockProvider(db: D1Database, floatCents: number) {
+  const { MOCK_PROVIDER_DDL } = await import('../services/providers/payouts');
+  for (const ddl of MOCK_PROVIDER_DDL) await db.prepare(ddl).run();
+  await db.prepare('DELETE FROM demo_mock_transfers').run();
+  await db.prepare('INSERT OR REPLACE INTO demo_mock_float (id, balance_cents) VALUES (1, ?)').bind(floatCents).run();
+}
+
+export async function mockFloat(db: D1Database): Promise<number> {
+  return (await db.prepare('SELECT balance_cents FROM demo_mock_float WHERE id = 1').first<{ balance_cents: number }>())?.balance_cents ?? 0;
+}
+
+/** Env that the payout selector accepts as a local demo (tests have no request URL). */
+export const DEMO_ENV = { DEMO_MODE: 'local', ENVIRONMENT: 'test' };

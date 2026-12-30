@@ -10,6 +10,8 @@ import smsQueueHandler from '../queues/smsQueue';
 import { BackupService } from '../services/backupService';
 import { ArchivalService } from '../services/archivalService';
 import { AllowanceService } from '../services/allowanceService';
+import { PayoutService } from '../services/payoutService';
+import { selectPayoutProvider } from '../services/providers/payouts';
 
 // Environment bindings interface
 export interface Env {
@@ -29,6 +31,10 @@ export interface Env {
   INTASEND_WEBHOOK_CHALLENGE?: string;
   FRONTEND_URL?: string;
   PAYMENT_PROVIDER?: string;
+  /** Payout provider. Only 'mock' exists; it works only when DEMO_MODE=local (see utils/runtime.ts). */
+  PAYOUT_PROVIDER?: string;
+  /** 'local' only in wrangler.demo.toml. Never set in wrangler.toml. */
+  DEMO_MODE?: string;
   PAYSTACK_SECRET_KEY?: string;
   PAYSTACK_FALLBACK_EMAIL?: string;
   INTASEND_DEVICE_ID?: string;
@@ -123,6 +129,14 @@ export default {
       console.log(`[ACCRUAL] ${accrual.allowances} active allowances, ${accrual.monthsCredited} months credited`);
     } catch (error) {
       console.error('[ACCRUAL] Failed:', error);
+    }
+
+    // Payout queue. Outside the local demo no provider is available, so this only reports "disabled".
+    try {
+      const result = await new PayoutService(env.DB, selectPayoutProvider(env)).processPending();
+      console.log('[PAYOUTS]', JSON.stringify(result));
+    } catch (error) {
+      console.error('[PAYOUTS] Failed:', error);
     }
   },
 

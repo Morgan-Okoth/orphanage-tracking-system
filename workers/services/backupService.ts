@@ -64,6 +64,9 @@ const TABLES = [
   'allowances',
   'allowance_withdrawals',
   'ledger_entries',
+  'payouts',
+  'support_requests',
+  'support_documents',
 ] as const;
 
 const DAILY_RETENTION_DAYS = 30;

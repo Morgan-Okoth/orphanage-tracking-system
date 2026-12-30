@@ -28,7 +28,7 @@ beforeAll(async () => {
     '0002_notifications_read_at.sql',
     '0002_donations_table.sql',
     '0003_add_superadmin_role.sql',
-  ]));
+  ], ['OLD']));
 
   const stmts: D1PreparedStatement[] = [];
   const userSql = `INSERT INTO users (id, email, phone, password_hash, role, first_name, last_name, account_status, created_at, updated_at, last_login_at, approved_by_id)
@@ -88,20 +88,21 @@ beforeAll(async () => {
 
   await applyMigrationFile(db, '0004_allowances_ledger_pin.sql');
   await applyMigrationFile(db, '0005_audit_logs_actions.sql');
+  await applyMigrationFile(db, '0006_payouts_support.sql');
 }, 120_000);
 
 afterAll(async () => mf?.dispose());
 
 describe('0004 + 0005 on a database with existing rows', () => {
   it('the seed really used the old schema (old CHECK rejects USER_REJECTED)', async () => {
-    // Prove the pre-0005 constraint was in force: build a throwaway DB at 0003 and try.
-    const { mf: mf2, db: db2 } = await startD1('phase1-migration-old', [
-      '0001_initial_schema.sql', '0002_notifications_read_at.sql', '0002_donations_table.sql', '0003_add_superadmin_role.sql',
-    ]);
+    // Prove the pre-0005 constraint was in force, on a second database in the same Miniflare instance.
+    const old = (await mf.getD1Database('OLD')) as unknown as D1Database;
+    for (const f of ['0001_initial_schema.sql', '0002_notifications_read_at.sql', '0002_donations_table.sql', '0003_add_superadmin_role.sql']) {
+      await applyMigrationFile(old, f);
+    }
     await expect(
-      db2.prepare(`INSERT INTO audit_logs (id, action, resource_type, ip_address) VALUES ('x', 'USER_REJECTED', 'User', 'ip')`).run()
+      old.prepare(`INSERT INTO audit_logs (id, action, resource_type, ip_address) VALUES ('x', 'USER_REJECTED', 'User', 'ip')`).run()
     ).rejects.toThrow(/CHECK/);
-    await mf2.dispose();
   });
 
   it('0005 keeps every audit row, byte for byte', async () => {
@@ -155,7 +156,7 @@ describe('0004 + 0005 on a database with existing rows', () => {
   });
 
   it('new tables exist, are empty, and default settings are seeded', async () => {
-    for (const t of ['allowances', 'allowance_withdrawals', 'ledger_entries']) {
+    for (const t of ['allowances', 'allowance_withdrawals', 'ledger_entries', 'payouts', 'support_requests', 'support_documents']) {
       expect(await n(`SELECT COUNT(*) n FROM ${t}`)).toBe(0);
     }
     const settings = await all('SELECT key, value FROM allowance_settings ORDER BY key');

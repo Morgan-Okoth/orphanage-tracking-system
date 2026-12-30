@@ -1,22 +1,20 @@
-import { Context, Hono } from 'hono';
+import { Hono } from 'hono';
 import { z } from 'zod';
-import { authMiddleware, getCurrentUser, requireRole } from '../api/middleware/auth';
+import { authMiddleware, requireRole } from '../api/middleware/auth';
 import { AllowanceService } from '../services/allowanceService';
 import { PinService } from '../services/pinService';
 import { requestMeta } from '../services/auditService';
 import { UserService } from '../services/userService';
 import { UserRole } from '../types';
-import { DomainError } from '../utils/domainError';
 import { sanitizeText } from '../utils/validation';
+import { ADMIN_ROLES, body, handle, me, now, payoutService } from './shared';
+import type { Context } from 'hono';
 
 /**
- * Phase 1 allowance API. No provider calls: a withdrawal is recorded as QUEUED
- * with a unique payout reference and nothing is sent until Phase 2.
- *
- * "The admin" is ADMIN_LEVEL_1 (with SUPERADMIN), the role that already approves accounts.
+ * Upkeep allowance API. A withdrawal is queued for payout in the same transaction and,
+ * if a payout provider is available, sent straight away. Upkeep never needs admin approval.
+ * Outside the local demo no provider is available (Paystack is not integrated), so payouts stay QUEUED.
  */
-const ADMIN_ROLES = [UserRole.ADMIN_LEVEL_1, UserRole.SUPERADMIN];
-
 const pinSchema = z.string().regex(/^\d{4}$/, 'PIN must be exactly 4 digits');
 const reasonSchema = z.string().trim().min(3, 'Reason is required').max(500);
 
@@ -38,53 +36,8 @@ const schemas = {
     .refine((v) => Object.keys(v).length > 0, 'Provide at least one setting'),
 };
 
-async function body<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
-  let raw: unknown;
-  try {
-    raw = await c.req.json();
-  } catch {
-    raw = {};
-  }
-  const parsed = schema.safeParse(raw);
-  if (!parsed.success) {
-    throw new DomainError('VALIDATION_ERROR', 400, 'Invalid input data', { issues: parsed.error.issues });
-  }
-  return parsed.data;
-}
-
-const LEGACY_USER_ERRORS: Record<string, [string, 400 | 404 | 409]> = {
-  USER_NOT_FOUND: ['User not found', 404],
-  NOT_A_STUDENT: ['Only students can be approved for allowances', 400],
-  USER_NOT_ACTIVE: ['Account must be active first', 409],
-  ALREADY_APPROVED: ['Student is already approved', 409],
-};
-
-/** Wrap a handler: DomainError -> its status and code; anything else -> 500 without details. */
-function handle(fn: (c: Context) => Promise<unknown>, successStatus: 200 | 201 = 200) {
-  return async (c: Context) => {
-    try {
-      const data = await fn(c);
-      return c.json({ success: true, data }, successStatus);
-    } catch (error) {
-      if (error instanceof DomainError) {
-        return c.json(
-          { success: false, error: { code: error.code, message: error.message, details: error.details } },
-          error.status
-        );
-      }
-      if (error instanceof Error && LEGACY_USER_ERRORS[error.message]) {
-        const [message, status] = LEGACY_USER_ERRORS[error.message];
-        return c.json({ success: false, error: { code: error.message, message } }, status);
-      }
-      console.error('Allowance API error:', error instanceof Error ? error.message : error);
-      return c.json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Something went wrong' } }, 500);
-    }
-  };
-}
-
 const svc = (c: Context) => new AllowanceService(c.env.DB);
 const pins = (c: Context) => new PinService(c.env.DB);
-const me = (c: Context) => getCurrentUser(c).userId;
 
 const allowanceRoutes = new Hono();
 allowanceRoutes.use('*', authMiddleware());
@@ -93,7 +46,7 @@ allowanceRoutes.use('*', authMiddleware());
 
 const student = requireRole(UserRole.STUDENT);
 
-allowanceRoutes.get('/me', student, handle((c) => svc(c).getStudentSummary(me(c))));
+allowanceRoutes.get('/me', student, handle(async (c) => svc(c).getStudentSummary(me(c), await now(c))));
 
 allowanceRoutes.get(
   '/me/ledger',
@@ -104,12 +57,29 @@ allowanceRoutes.get(
   })
 );
 
+allowanceRoutes.get('/me/withdrawals', student, handle((c) => svc(c).listWithdrawals(me(c))));
+
 allowanceRoutes.post(
   '/me/withdraw',
   student,
   handle(async (c) => {
     const { pin } = await body(c, schemas.withdraw);
-    return svc(c).requestWithdrawal(me(c), pin, requestMeta(c));
+    const t = await now(c);
+    const withdrawal = await svc(c).requestWithdrawal(me(c), pin, requestMeta(c), t);
+    // The withdrawal is already committed. Sending is best effort: on any error the
+    // payout stays queued or processing and the worker picks it up. Never resent blindly.
+    const payouts = payoutService(c);
+    let payout = null;
+    let payoutsDisabledReason: string | null = null;
+    try {
+      const outcome = await payouts.process(withdrawal!.payout_id, t);
+      payout = outcome.payout;
+      payoutsDisabledReason = outcome.disabledReason ?? null;
+    } catch (error) {
+      console.error('Payout processing error:', error instanceof Error ? error.message : error);
+      payout = await payouts.get(withdrawal!.payout_id);
+    }
+    return { withdrawal, payout, payoutsDisabledReason };
   }, 201)
 );
 
@@ -118,7 +88,7 @@ allowanceRoutes.put(
   student,
   handle(async (c) => {
     const { phone, pin } = await body(c, schemas.payoutNumber);
-    return svc(c).setPayoutNumber(me(c), phone, pin, requestMeta(c));
+    return svc(c).setPayoutNumber(me(c), phone, pin, requestMeta(c), await now(c));
   })
 );
 
@@ -127,7 +97,7 @@ allowanceRoutes.post(
   student,
   handle(async (c) => {
     const { password, pin } = await body(c, schemas.setPin);
-    await pins(c).setPin(me(c), password, pin, requestMeta(c));
+    await pins(c).setPin(me(c), password, pin, requestMeta(c), await now(c));
     return { pinSet: true };
   }, 201)
 );
@@ -137,7 +107,7 @@ allowanceRoutes.put(
   student,
   handle(async (c) => {
     const { currentPin, newPin } = await body(c, schemas.changePin);
-    await pins(c).changePin(me(c), currentPin, newPin, requestMeta(c));
+    await pins(c).changePin(me(c), currentPin, newPin, requestMeta(c), await now(c));
     return { pinChanged: true };
   })
 );
@@ -146,10 +116,14 @@ allowanceRoutes.put(
 
 const admin = requireRole(...ADMIN_ROLES);
 
-allowanceRoutes.get('/settings', admin, handle(async (c) => {
-  const s = await svc(c).getSettings();
-  return { ...s, upkeepMonthlyKes: s.upkeepMonthlyCents / 100 };
-}));
+allowanceRoutes.get(
+  '/settings',
+  admin,
+  handle(async (c) => {
+    const s = await svc(c).getSettings();
+    return { ...s, upkeepMonthlyKes: s.upkeepMonthlyCents / 100 };
+  })
+);
 
 allowanceRoutes.put(
   '/settings',
@@ -163,7 +137,8 @@ allowanceRoutes.put(
         ...(input.windowStartDay !== undefined && { windowStartDay: input.windowStartDay }),
         ...(input.windowEndDay !== undefined && { windowEndDay: input.windowEndDay }),
       },
-      requestMeta(c)
+      requestMeta(c),
+      await now(c)
     );
     return { ...s, upkeepMonthlyKes: s.upkeepMonthlyCents / 100 };
   })
@@ -171,16 +146,24 @@ allowanceRoutes.put(
 
 allowanceRoutes.get('/', admin, handle((c) => svc(c).listAllowances()));
 
+allowanceRoutes.get('/students', admin, handle(async (c) => svc(c).listStudents(await now(c))));
+
 allowanceRoutes.post(
   '/',
   admin,
   handle(async (c) => {
     const { studentId } = await body(c, schemas.createAllowance);
-    return svc(c).createAllowance(me(c), studentId, requestMeta(c));
+    return svc(c).createAllowance(me(c), studentId, requestMeta(c), await now(c));
   }, 201)
 );
 
-allowanceRoutes.get('/students/:studentId', admin, handle((c) => svc(c).getStudentSummary(c.req.param('studentId'))));
+allowanceRoutes.get(
+  '/students/:studentId',
+  admin,
+  handle(async (c) => svc(c).getStudentSummary(c.req.param('studentId'), await now(c)))
+);
+
+allowanceRoutes.get('/students/:studentId/withdrawals', admin, handle((c) => svc(c).listWithdrawals(c.req.param('studentId'))));
 
 allowanceRoutes.get(
   '/:id/ledger',
@@ -196,7 +179,7 @@ allowanceRoutes.post(
   admin,
   handle(async (c) => {
     const { reason } = await body(c, schemas.reason);
-    return svc(c).pauseAllowance(me(c), c.req.param('id'), sanitizeText(reason, 500), requestMeta(c));
+    return svc(c).pauseAllowance(me(c), c.req.param('id'), sanitizeText(reason, 500), requestMeta(c), await now(c));
   })
 );
 
@@ -205,7 +188,7 @@ allowanceRoutes.post(
   admin,
   handle(async (c) => {
     const { reason } = await body(c, schemas.optionalReason);
-    return svc(c).resumeAllowance(me(c), c.req.param('id'), reason && sanitizeText(reason, 500), requestMeta(c));
+    return svc(c).resumeAllowance(me(c), c.req.param('id'), reason && sanitizeText(reason, 500), requestMeta(c), await now(c));
   })
 );
 
@@ -214,7 +197,7 @@ allowanceRoutes.post(
   admin,
   handle(async (c) => {
     const { phone } = await body(c, schemas.verifyPayout);
-    return svc(c).verifyPayoutNumber(me(c), c.req.param('studentId'), phone, requestMeta(c));
+    return svc(c).verifyPayoutNumber(me(c), c.req.param('studentId'), phone, requestMeta(c), await now(c));
   })
 );
 
@@ -223,7 +206,7 @@ allowanceRoutes.post(
   admin,
   handle(async (c) => {
     const { reason } = await body(c, schemas.reason);
-    return svc(c).unverifyPayoutNumber(me(c), c.req.param('studentId'), sanitizeText(reason, 500), requestMeta(c));
+    return svc(c).unverifyPayoutNumber(me(c), c.req.param('studentId'), sanitizeText(reason, 500), requestMeta(c), await now(c));
   })
 );
 
@@ -232,7 +215,7 @@ allowanceRoutes.post(
   admin,
   handle(async (c) => {
     const { reason } = await body(c, schemas.reason);
-    await pins(c).resetPin(me(c), c.req.param('studentId'), sanitizeText(reason, 500), requestMeta(c));
+    await pins(c).resetPin(me(c), c.req.param('studentId'), sanitizeText(reason, 500), requestMeta(c), await now(c));
     return { pinReset: true };
   })
 );

@@ -86,12 +86,15 @@ describe('student withdrawal over HTTP', () => {
 
     const w = await call(app, 'POST', '/allowances/me/withdraw', S('s1'), { pin: PIN });
     expect(w.status).toBe(201);
-    expect(w.json.data).toMatchObject({ amount_cents: 600_000, status: 'QUEUED' });
+    expect(w.json.data.withdrawal).toMatchObject({ amount_cents: 600_000, status: 'QUEUED' });
+    // Not the local demo: no provider, nothing is sent, the payout just waits.
+    expect(w.json.data.payout.status).toBe('QUEUED');
+    expect(w.json.data.payoutsDisabledReason).toBe('MOCK_NOT_ALLOWED');
 
     const after = await call(app, 'GET', '/allowances/me', S('s1'));
     expect(after.json.data.balanceCents).toBe(0);
     expect(after.json.data.canWithdraw).toBe(false);
-    expect(after.json.data.withdrawalThisMonth.id).toBe(w.json.data.id);
+    expect(after.json.data.withdrawalThisMonth.id).toBe(w.json.data.withdrawal.id);
 
     const ledger = await call(app, 'GET', '/allowances/me/ledger', S('s1'));
     expect(ledger.json.data.map((e: any) => e.entry_type)).toEqual(['MONTHLY_CREDIT', 'WITHDRAWAL_DEBIT']);
@@ -138,8 +141,8 @@ describe('student withdrawal over HTTP', () => {
     vi.setSystemTime(nairobi(2027, 3, 6, 0, 0, 1));
     const w = await call(app, 'POST', '/allowances/me/withdraw', S('s1'), { pin: PIN });
     expect(w.status).toBe(201);
-    expect(w.json.data.amount_cents).toBe(600_000);
-    expect(w.json.data.period).toBe('2027-03');
+    expect(w.json.data.withdrawal.amount_cents).toBe(600_000);
+    expect(w.json.data.withdrawal.period).toBe('2027-03');
   });
 
   it('unapproved, pending and paused students are refused', async () => {
