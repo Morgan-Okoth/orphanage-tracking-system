@@ -76,3 +76,7 @@ CREATE TABLE IF NOT EXISTS support_documents (
 
 CREATE INDEX IF NOT EXISTS support_documents_request_idx ON support_documents(support_request_id);
 CREATE INDEX IF NOT EXISTS support_documents_sha_idx ON support_documents(sha256);
+
+-- Medical cap (KSh 4,000 a month) and receipt deadline (7 days after payment).
+INSERT OR IGNORE INTO allowance_settings (key, value) VALUES ('medical_monthly_cap_cents', '400000');
+INSERT OR IGNORE INTO allowance_settings (key, value) VALUES ('medical_receipt_days', '7');

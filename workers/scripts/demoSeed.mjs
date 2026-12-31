@@ -133,6 +133,47 @@ export async function buildSeedSql(now = new Date()) {
   }
 
   out.push(row('demo_mock_float', { id: 1, balance_cents: DEMO_FLOAT_KES * 100 }));
+
+  // ─── Part B: medical and fee requests ─────────────────────────────────────
+  const support = (id, studentId, kind, cents, reason, status, extra = {}) =>
+    row('support_requests', {
+      id, student_id: studentId, kind, amount_cents: cents, reason, period: extra.period ?? period, status,
+      over_cap: extra.over_cap ?? 0, paid_at: extra.paid_at ?? null, receipt_status: extra.receipt_status ?? 'NOT_DUE',
+      receipt_due_at: extra.receipt_due_at ?? null, decided_by_id: status === 'SUBMITTED' ? null : DEMO_ADMIN.id,
+      decided_at: status === 'SUBMITTED' ? null : extra.paid_at ?? t, created_at: extra.created_at ?? t - 3600, updated_at: t,
+    });
+  const paidPayout = (sid, studentId, kind, cents, phone, at) => {
+    const ref = `${kind === 'MEDICAL' ? 'med' : 'fee'}-${sid}`;
+    return [
+      row('payouts', {
+        id: `${sid}-payout`, kind, source_id: sid, student_id: studentId, amount_cents: cents, fee_cents: 2000, phone, reference: ref,
+        status: 'PAID', provider: 'mock', simulated: 1, provider_ref: `SIM-${sid.slice(-12).toUpperCase()}`, attempts: 1,
+        created_at: at, updated_at: at, sent_at: at, paid_at: at,
+      }),
+      row('demo_mock_transfers', { reference: ref, amount_cents: cents, fee_cents: 2000, phone, status: 'SUCCESS', provider_ref: `SIM-${sid.slice(-12).toUpperCase()}`, created_at: at }),
+    ];
+  };
+  // Amina: medical paid 40 days ago, receipt never uploaded -> overdue (first in the admin queue).
+  const aminaPaid = t - 40 * 86400;
+  out.push(
+    support('demo-med-amina', 'demo-amina', 'MEDICAL', 200_000, 'Clinic visit and antibiotics for a chest infection', 'PAID', {
+      period: nairobiPeriod(new Date(aminaPaid * 1000)), paid_at: aminaPaid, receipt_status: 'DUE', receipt_due_at: aminaPaid + 7 * 86400, created_at: aminaPaid - 3600,
+    }),
+    ...paidPayout('demo-med-amina', 'demo-amina', 'MEDICAL', 200_000, '254712000101', aminaPaid)
+  );
+  // Hassan: term fees paid 35 days ago; receipt still due, so a new fee request is blocked.
+  const hassanPaid = t - 35 * 86400;
+  out.push(
+    support('demo-fee-hassan', 'demo-hassan', 'FEES', 1_500_000, 'Term 1 school fees, Form 3', 'PAID', {
+      period: nairobiPeriod(new Date(hassanPaid * 1000)), paid_at: hassanPaid, receipt_status: 'DUE', created_at: hassanPaid - 3600,
+    }),
+    ...paidPayout('demo-fee-hassan', 'demo-hassan', 'FEES', 1_500_000, '254712000108', hassanPaid)
+  );
+  // Brian: medical waiting for approval, within the KSh 4,000 limit.
+  out.push(support('demo-med-brian', 'demo-brian', 'MEDICAL', 350_000, 'Dental treatment for a broken tooth', 'SUBMITTED'));
+  // Esther: medical over the monthly limit -> needs a separate over-limit approval.
+  out.push(support('demo-med-esther', 'demo-esther', 'MEDICAL', 500_000, 'Hospital admission for malaria, two nights', 'SUBMITTED', { over_cap: 1 }));
+
   return out.join('\n') + '\n';
 }
 

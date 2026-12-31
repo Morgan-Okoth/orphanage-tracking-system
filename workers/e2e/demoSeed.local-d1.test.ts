@@ -9,6 +9,7 @@ import { buildSeedSql, DEMO_DDL, DEMO_PASSWORD, DEMO_PIN, DEMO_STUDENTS } from '
 import { AllowanceService } from '../services/allowanceService';
 import { PayoutService } from '../services/payoutService';
 import { PinService } from '../services/pinService';
+import { SupportService } from '../services/supportService';
 import { MOCK_PROVIDER_DDL, selectPayoutProvider } from '../services/providers/payouts';
 import { DomainError } from '../utils/domainError';
 import { DEMO_ENV, META, nairobi, splitStatements, startD1 } from './d1Harness';
@@ -80,5 +81,14 @@ describe('demo seed', () => {
 
     expect(await code(svc().requestWithdrawal('demo-esther', DEMO_PIN, META, T))).toBe('ALLOWANCE_PAUSED');
     expect(await code(svc().requestWithdrawal('demo-david', DEMO_PIN, META, T))).toBe('NOT_APPROVED');
+  });
+
+  it('Part B scenarios: overdue receipt first, Brian approvable, Esther needs over-limit approval, Hassan fee blocked', async () => {
+    const support = new SupportService(db);
+    const q = await support.reviewQueue(T);
+    expect(q.items[0]).toMatchObject({ type: 'RECEIPT_OVERDUE', id: 'demo-med-amina' });
+    expect(q.items.find((i: any) => i.id === 'demo-med-esther')).toMatchObject({ type: 'REQUEST', over_cap_now: true });
+    expect(await code(support.approve('demo-admin', 'demo-med-esther', {}, META, T))).toBe('OVER_CAP_APPROVAL_REQUIRED');
+    expect(await code(support.create('demo-hassan', 'FEES', 1_000_000, 'Term 2 school fees, Form 3', META, T))).toBe('FEE_RECEIPT_REQUIRED');
   });
 });

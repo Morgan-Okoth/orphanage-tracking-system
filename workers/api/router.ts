@@ -14,6 +14,7 @@ import donationHandlers from '../handlers/donations';
 import { handlePaystackWebhook } from '../handlers/paystackWebhook';
 import allowanceRoutes, { confirmApproval } from '../handlers/allowances';
 import { payoutRoutes, demoRoutes } from '../handlers/payouts';
+import { supportRoutes, exportRoutes } from '../handlers/support';
 import { authMiddleware, requireRole, requirePermission } from './middleware/auth';
 import { UserRole } from '../types';
 
@@ -319,3 +320,7 @@ router.route('/api/v1/allowances', allowanceRoutes);
 // Payout queue and funding (admin). Local demo controls (404 outside the local demo).
 router.route('/api/v1/payouts', payoutRoutes);
 router.route('/api/v1/demo', demoRoutes);
+
+// Medical and fee requests, private receipts, review queue (Part B); monthly export (admin)
+router.route('/api/v1/support', supportRoutes);
+router.route('/api/v1/exports', exportRoutes);

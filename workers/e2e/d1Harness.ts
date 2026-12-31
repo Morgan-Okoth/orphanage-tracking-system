@@ -47,6 +47,7 @@ export async function startD1(name: string, migrations = ALL_MIGRATIONS, extraDa
     modules: true,
     script: 'export default { fetch() { return new Response("ok"); } }',
     d1Databases: { DB: name, ...Object.fromEntries(extraDatabases.map((d) => [d, `${name}-${d.toLowerCase()}`])) },
+    r2Buckets: { DOCUMENTS_BUCKET: `${name}-documents` },
   });
   const db = (await mf.getD1Database('DB')) as unknown as D1Database;
   for (const file of migrations) await applyMigrationFile(db, file);

@@ -9,7 +9,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import ProtectedRoute from '../../../../components/auth/ProtectedRoute';
 import { PayoutStatusChip } from '../../../../components/demo/Simulated';
 import { allowancesApi, NO_CACHE, type PayoutStatus } from '../../../../lib/api/allowances';
-import { ApiError } from '../../../../lib/api/client';
+import { ApiError, openPrivateFile } from '../../../../lib/api/client';
+import { supportApi } from '../../../../lib/api/support';
 import { UserRole } from '../../../../lib/types/user';
 import { formatDateTime, formatKes } from '../../../../lib/utils/money';
 
@@ -18,6 +19,8 @@ const STATUSES: Array<PayoutStatus | ''> = ['', 'QUEUED', 'AWAITING_FUNDS', 'PRO
 export default function AdminPayoutsPage() {
   const qc = useQueryClient();
   const [status, setStatus] = useState<PayoutStatus | ''>('');
+  const [month, setMonth] = useState(() => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 7));
+  const [exportError, setExportError] = useState('');
   const { data, isLoading } = useQuery({
     queryKey: ['payouts', status],
     queryFn: () => allowancesApi.payouts(status || undefined),
@@ -42,10 +45,22 @@ export default function AdminPayoutsPage() {
             </Typography>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }}>
               <Button variant="contained" onClick={() => runQueue.mutate()} disabled={runQueue.isPending}>Run payout queue</Button>
+              <TextField
+                size="small" type="month" label="Export month" value={month} onChange={(e) => setMonth(e.target.value)}
+                InputLabelProps={{ shrink: true }}
+              />
+              <Button
+                variant="outlined"
+                disabled={!month}
+                onClick={() => openPrivateFile(supportApi.exportPath(month), `bethel-payments-${month}.csv`).catch((e) => setExportError(e instanceof ApiError ? e.message : 'Export failed'))}
+              >
+                Download monthly export (CSV)
+              </Button>
               <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value as PayoutStatus | '')} sx={{ minWidth: 200 }}>
                 {STATUSES.map((s) => <MenuItem key={s || 'all'} value={s}>{s ? s.replace('_', ' ').toLowerCase() : 'All'}</MenuItem>)}
               </TextField>
             </Stack>
+            {exportError && <Alert severity="error" sx={{ mt: 2 }} onClose={() => setExportError('')}>{exportError}</Alert>}
             {result && (
               <Alert severity={result.disabled ? 'info' : 'success'} sx={{ mt: 2 }}>
                 {result.disabled

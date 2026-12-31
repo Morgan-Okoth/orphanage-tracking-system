@@ -124,11 +124,18 @@ async function startBrowser() {
       await evaluate(`(() => { const all = [...document.querySelectorAll('button, a')].filter(e => e.offsetParent && !e.disabled && e.innerText.trim().includes(${JSON.stringify(label)})); all[all.length - 1].click(); })()`);
     },
     /** Click a button inside the table row whose text contains `rowText`. */
-    async clickInRow(rowText, label) {
-      const sel = `[...document.querySelectorAll('tr')].find(r => r.innerText.includes(${JSON.stringify(rowText)}))`;
-      const ok = await b.waitFor(`(${sel}) && [...(${sel}).querySelectorAll('button')].some(e => !e.disabled && e.innerText.trim() === ${JSON.stringify(label)})`, 15000);
-      if (!ok) throw new Error(`No "${label}" in row "${rowText}"`);
+    async clickInRow(rowText, label, container = 'tr') {
+      const sel = `[...document.querySelectorAll(${JSON.stringify(container)})].find(r => r.innerText.includes(${JSON.stringify(rowText)}) && [...r.querySelectorAll('button')].some(e => !e.disabled && e.innerText.trim() === ${JSON.stringify(label)}))`;
+      const ok = await b.waitFor(`(${sel})`, 15000);
+      if (!ok) throw new Error(`No "${label}" in "${rowText}"`);
       await evaluate(`[...(${sel}).querySelectorAll('button')].find(e => !e.disabled && e.innerText.trim() === ${JSON.stringify(label)}).click()`);
+    },
+    /** Put a file into a (possibly hidden) file input, like a user picking it. */
+    async setFile(selector, filePath) {
+      if (!(await b.waitFor(`document.querySelector(${JSON.stringify(selector)})`, 15000))) throw new Error(`No file input ${selector}`);
+      const { root } = await send('DOM.getDocument', { depth: -1 });
+      const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector });
+      await send('DOM.setFileInputFiles', { nodeId, files: [filePath] });
     },
     /** Type into the last field whose label contains `label` (real key input, so React sees it). */
     async type(label, value) {
@@ -264,7 +271,53 @@ async function main() {
     const graceRow = await b.waitFor(`[...document.querySelectorAll('tr')].some(r => r.innerText.includes('Grace') && r.innerText.includes('Paid') && r.innerText.includes('SIMULATED'))`);
     check('Grace payout settled as Paid (SIMULATED), never resent', graceRow);
 
-    // ─── 8. Awaiting funds ──────────────────────────────────────────────────
+    // ─── 8. Part B: medical and fees ────────────────────────────────────────
+    const CARD = '[data-testid^="queue-"]';
+    await b.goto(`${WEB}/admin/support`);
+    check('admin medical & fees queue loads', await b.waitText('overdue receipts'));
+    check('overdue receipt is first in the queue', await b.waitFor(`document.querySelector('${CARD}')?.dataset.testid === 'queue-RECEIPT_OVERDUE-demo-med-amina'`));
+    await b.clickInRow('Brian', 'Approve and pay', CARD);
+    await b.click('Approve');
+    check('Brian medical approved and paid (SIMULATED)', await b.waitText('Approved Brian Otieno. Payment sent (SIMULATED)'));
+    await b.clickInRow('Esther', 'Approve over limit…', CARD);
+    check('over-limit approval asks for a separate note', await b.waitText('Separate approval: over the monthly medical limit'));
+    await b.type('Why is the extra amount approved?', 'Hospital bill seen; admitted two nights');
+    await b.click('Approve over limit');
+    check('Esther over-limit medical paid (SIMULATED)', await b.waitText('Approved Esther Njeri. Payment sent (SIMULATED)'));
+
+    const pdfPath = path.join(os.tmpdir(), 'fts-demo-receipt.pdf');
+    fs.writeFileSync(pdfPath, `%PDF-1.4\n% demo receipt ${Date.now()}\n%%EOF\n`);
+    check('Hassan signs in', await uiLogin(b, 'hassan@students.demo.example'));
+    await b.goto(`${WEB}/student/support`);
+    check('Hassan told to upload his fee receipt first', await b.waitText('Upload the receipt before your next fee request'));
+    await b.setFile('[data-testid="upload-RECEIPT-demo-fee-hassan"]', pdfPath);
+    check('Hassan receipt uploaded through the screen', await b.waitText('Receipt submitted'));
+
+    check('Amina signs in again', await uiLogin(b, 'amina@students.demo.example'));
+    await b.goto(`${WEB}/student/support`);
+    check('Amina sees her receipt is overdue', await b.waitText('Receipt overdue'));
+    await b.setFile('[data-testid="upload-RECEIPT-demo-med-amina"]', pdfPath); // same file as Hassan
+    check('re-used file is flagged as a duplicate', await b.waitText('uploaded before'));
+    await b.type('Amount (KSh)', '1500');
+    await b.type('Reason', 'Eye check-up and new glasses');
+    await b.click('Send request');
+    check('new medical request sent from the form', await b.waitText('Request sent'));
+
+    check('admin signs in for review', await uiLogin(b, DEMO_ADMIN.email));
+    await b.goto(`${WEB}/admin/support`);
+    check('duplicate receipt is flagged for the admin', await b.waitText('Possible duplicate (another student)'));
+    await b.clickInRow('Hassan', 'Accept', CARD);
+    check('admin accepts Hassan receipt', await b.waitFor(`![...document.querySelectorAll('${CARD}')].some(c => c.innerText.includes('Hassan') && c.innerText.includes('Receipt to check'))`));
+    await b.goto(`${WEB}/admin/payouts`);
+    check('monthly export button is shown', await b.waitText('Download monthly export'));
+    const month = day8.slice(0, 7);
+    const exp = await fetch(`${API}/exports/monthly?month=${month}`, { headers: { Authorization: `Bearer ${adminToken}` } });
+    const csv = await exp.text();
+    check('monthly export downloads with SIMULATED rows labelled', exp.status === 200 && csv.includes('SIMULATED - not real money') && csv.includes('medical'), `${exp.status}`);
+    const oldPage = await (async () => { await b.goto(`${WEB}/student/requests/new`); return b.waitFor(`location.pathname !== '/student/requests/new'`, 15000); })();
+    check('old "new request" page is retired (redirects)', oldPage);
+
+    // ─── 9. Awaiting funds ──────────────────────────────────────────────────
     await b.goto(`${WEB}/admin/allowances`);
     await b.type('Simulated float (KSh)', '1000');
     await b.click('Set float');
@@ -276,7 +329,7 @@ async function main() {
     await b.click('Confirm');
     check('Esther told it waits for funds', await b.waitText('as soon as the organisation has funds'));
 
-    // ─── 9. No money data kept in the browser ───────────────────────────────
+    // ─── 10. No money data kept in the browser ──────────────────────────────
     const stored = await b.evaluate(`(async () => ({ ls: Object.keys(localStorage), caches: 'caches' in self ? (await Promise.all((await caches.keys()).map(async k => (await (await caches.open(k)).keys()).map(r => r.url)))).flat() : [] }))()`);
     const apiCached = stored.caches.filter((u) => u.includes('/api/'));
     check('nothing from the API is in Cache Storage', apiCached.length === 0, apiCached.join(', '));

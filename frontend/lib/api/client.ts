@@ -52,4 +52,39 @@ export const apiClient = {
   patch: <T>(path: string, body: unknown) =>
     request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
   delete: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
+
+  /** Multipart upload (browser sets the boundary). Never queued: fails if offline. */
+  upload: async <T>(path: string, form: FormData): Promise<T> => {
+    const res = await fetch(`${API_BASE_URL}${path}`, { method: 'POST', body: form, headers: getAuthHeaders(), cache: 'no-store' });
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new ApiError(res.status, json?.error?.code ?? 'UNKNOWN_ERROR', json?.error?.message ?? 'Upload failed');
+    }
+    return json as T;
+  },
+
+  /** Authenticated file fetch (private receipts, exports). The blob is shown, never stored. */
+  blob: async (path: string): Promise<Blob> => {
+    const res = await fetch(`${API_BASE_URL}${path}`, { headers: getAuthHeaders(), cache: 'no-store' });
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      throw new ApiError(res.status, json?.error?.code ?? 'UNKNOWN_ERROR', json?.error?.message ?? 'Download failed');
+    }
+    return res.blob();
+  },
 };
+
+/** Open a private file in a new tab, then forget the object URL. */
+export async function openPrivateFile(path: string, downloadName?: string) {
+  const blob = await apiClient.blob(path);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  if (downloadName) a.download = downloadName;
+  else a.target = '_blank';
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}

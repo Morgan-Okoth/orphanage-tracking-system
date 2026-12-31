@@ -51,13 +51,13 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
 
   const studentLinks: NavLink[] = [
     { href: '/student/upkeep', label: 'My Upkeep', icon: <AccountBalanceWalletIcon /> },
-    { href: '/student', label: 'Dashboard', icon: <DashboardIcon /> },
-    { href: '/student/requests/new', label: 'New Request', icon: <AddCircleOutlineIcon /> },
+    { href: '/student/support', label: 'Medical & Fees', icon: <AddCircleOutlineIcon /> },
   ];
 
   const adminLinks: NavLink[] = [
     { href: '/admin', label: 'Dashboard', icon: <DashboardIcon /> },
     { href: '/admin/allowances', label: 'Allowances', icon: <AccountBalanceWalletIcon /> },
+    { href: '/admin/support', label: 'Medical & Fees', icon: <AddCircleOutlineIcon /> },
     { href: '/admin/payouts', label: 'Payouts', icon: <PaymentsIcon /> },
     { href: '/admin/requests', label: 'All Requests', icon: <AssignmentIcon /> },
     { href: '/admin/users', label: 'Users', icon: <PeopleIcon /> },
@@ -75,6 +75,7 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const superadminLinks: NavLink[] = [
     { href: '/superadmin', label: 'Overview', icon: <ShieldIcon /> },
     { href: '/admin/allowances', label: 'Allowances', icon: <AccountBalanceWalletIcon /> },
+    { href: '/admin/support', label: 'Medical & Fees', icon: <AddCircleOutlineIcon /> },
     { href: '/admin/payouts', label: 'Payouts', icon: <PaymentsIcon /> },
     { href: '/admin/requests', label: 'Operations Queue', icon: <AssignmentIcon /> },
     { href: '/admin/users', label: 'User Governance', icon: <PeopleIcon /> },
