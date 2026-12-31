@@ -161,6 +161,8 @@ describe('0004 + 0005 on a database with existing rows', () => {
     }
     const settings = await all('SELECT key, value FROM allowance_settings ORDER BY key');
     expect(settings).toEqual([
+      { key: 'medical_monthly_cap_cents', value: '400000' },
+      { key: 'medical_receipt_days', value: '7' },
       { key: 'upkeep_monthly_cents', value: '600000' },
       { key: 'window_end_day', value: '13' },
       { key: 'window_start_day', value: '6' },
