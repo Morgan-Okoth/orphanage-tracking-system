@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { BackupService } from './backupService';
 
 // ─── Mock encryption ──────────────────────────────────────────────────────────
@@ -107,10 +107,48 @@ describe('BackupService', () => {
     service = new BackupService();
   });
 
+  // A failed assertion must not leave a frozen clock behind for the next test.
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe('table read errors', () => {
+    const envWithDb = (prepare: (sql: string) => unknown) => {
+      const env = makeEnv() as any;
+      env.DB.prepare = vi.fn().mockImplementation(prepare);
+      return env;
+    };
+
+    it('a table that does not exist yet is stored as empty (older databases)', async () => {
+      const env = envWithDb((sql) => ({
+        all: vi.fn().mockImplementation(async () => {
+          if (sql.includes('payouts')) throw new Error('D1_ERROR: no such table: payouts: SQLITE_ERROR');
+          return { results: [] };
+        }),
+      }));
+      const result = await service.performBackup(env);
+      expect(result.success).toBe(true);
+    });
+
+    it('any other read error fails the backup instead of saving an empty table as success', async () => {
+      const env = envWithDb((sql) => ({
+        all: vi.fn().mockImplementation(async () => {
+          if (sql.includes('users')) throw new Error('D1_ERROR: database is locked');
+          return { results: [] };
+        }),
+      }));
+      await expect(service.performBackup(env)).rejects.toThrow(/users/);
+      expect(env.BACKUPS_BUCKET.put).not.toHaveBeenCalled();
+      expect(env.CACHE.put).not.toHaveBeenCalledWith('backup:last_success', expect.anything());
+    });
+  });
+
   // ─── performBackup ──────────────────────────────────────────────────────────
 
   describe('performBackup', () => {
     it('creates an encrypted daily backup with correct key format', async () => {
+      // Fixed mid-month date: on the 1st of any month the backup is (correctly) also monthly.
+      vi.setSystemTime(new Date('2024-03-15T02:00:00Z'));
       const env = makeEnv();
       const result = await service.performBackup(env);
 

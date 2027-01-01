@@ -90,14 +90,18 @@ export class BackupService {
     const monthStr = this.formatMonth(now);     // YYYY-MM
     const isMonthly = now.getUTCDate() === 1;
 
-    // 1. Export all tables
+    // 1. Export all tables. A table that does not exist yet (older database) is stored as empty.
+    // Any other read error must fail the backup: saving an empty table as "success" would hide data loss.
     const tables: Record<string, unknown[]> = {};
     for (const table of TABLES) {
       try {
         const result = await env.DB.prepare(`SELECT * FROM ${table}`).all();
         tables[table] = result.results ?? [];
-      } catch {
-        // Table may not exist yet — store empty array
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!/no such table/i.test(message)) {
+          throw new Error(`Backup failed reading table ${table}: ${message}`);
+        }
         tables[table] = [];
       }
     }
